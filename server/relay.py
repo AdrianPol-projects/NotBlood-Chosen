@@ -908,6 +908,9 @@ SITES = {
                "files": "DUKE3D.GRP", "game": "Duke Nukem 3D", "drop_in": True},
     "sw": {"name": "SW Chosen", "brand": "SHADOW WARRIOR", "repo": "AdrianPol-projects/ShadowWarrior-Chosen",
            "files": "SW.GRP", "game": "Shadow Warrior", "drop_in": False},
+    # no web version (Xash3D has none): the page links only the downloads
+    "halflife": {"name": "Half-Life Chosen", "brand": "HALF-LIFE", "repo": "AdrianPol-projects/Halflife-chosen",
+                 "files": "valve folder", "game": "Half-Life", "drop_in": True, "web": False},
 }
 SITE = os.environ.get("SITE", "blood").strip().lower()
 if SITE == "duke":   # the retired Duke Chosen site name
@@ -924,11 +927,15 @@ def site_page(html):
     if SITE == "blood":
         return html
     i = SITE_INFO
+    downloads = '<a href="https://github.com/%s/releases">Downloads</a>' % i["repo"]
+    links = ('<a href="play/">Play %s in your browser</a> (bring your own %s) &middot; %s' % (i["game"], i["files"], downloads)
+             if i.get("web", True) else '%s (bring your own %s)' % (downloads, i["files"]))
     return (html.replace("<title>NotBlood Live</title>", "<title>%s Live</title>" % i["name"])
             .replace("NOTBLOOD <em>LIVE</em>", "%s <em>LIVE</em>" % i["brand"])
-            .replace('<a href="play/">Play NotBlood in your browser</a> (bring your own Blood files)',
-                     '<a href="play/">Play %s in your browser</a> (bring your own %s) &middot; '
-                     '<a href="https://github.com/%s/releases">Downloads</a>' % (i["game"], i["files"], i["repo"]))
+            .replace('<a href="play/">Play NotBlood in your browser</a> (bring your own Blood files)', links)
+            .replace('MULTIPLAYER &rsaquo; ONLINE, or <a href="play/">play in your browser</a>.',
+                     'MULTIPLAYER &rsaquo; ONLINE, or <a href="play/">play in your browser</a>.' if i.get("web", True)
+                     else 'its console: <code>online_host</code>.')
             .replace("<html lang=\"en\">", "<html lang=\"en\" data-site=\"%s\">" % SITE))
 
 
@@ -961,7 +968,7 @@ async def health(request):
 
 WEB_DIR = Path(os.environ.get("WEB_DIR", str(DATA_DIR / "web")))
 WEB_REPO = os.environ.get("WEB_REPO", SITE_INFO["repo"])
-WEB_UPDATE_HOURS = float(os.environ.get("WEB_UPDATE_HOURS", "1"))  # 0: never download
+WEB_UPDATE_HOURS = float(os.environ.get("WEB_UPDATE_HOURS", "1" if SITE_INFO.get("web", True) else "0"))  # 0: never download
 WEB_PAGE_CHECK_MINUTES = float(os.environ.get("WEB_PAGE_CHECK_MINUTES", "10"))  # 0: only on the timer
 WEB_MAX_ZIP = 200 * 1024 * 1024
 WEB_TYPES = {
