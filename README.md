@@ -26,6 +26,14 @@ Unzip, copy your Blood files (One Unit Whole Blood: CD, GOG or Steam) next to th
 
 Building: `release.yml` (desktop and Android), `platform/Android`, `platform/iOS`; the relay server is in `server/` ([SERVER.md](SERVER.md)).
 
+**More Chosen ports** (the same lobbies and relay server, each with its own live page):
+[Duke3D Chosen](https://github.com/AdrianPol-projects/Duke3D-Chosen) (duke3d.pi-mole.com),
+[SW Chosen](https://github.com/AdrianPol-projects/ShadowWarrior-Chosen) (sw.pi-mole.com),
+[Half-Life Chosen](https://github.com/AdrianPol-projects/Halflife-chosen) (halflife.pi-mole.com),
+[Doom Chosen](https://github.com/AdrianPol-projects/Doom-Chosen) (classic Doom WADs, doom.pi-mole.com),
+[Quake Chosen](https://github.com/AdrianPol-projects/Quake-Chosen) (Quake, Quake II, Quake III, quake.pi-mole.com),
+[Doom 3 Chosen](https://github.com/AdrianPol-projects/Doom3-Chosen) (private lobbies, doom3.pi-mole.com).
+
 ---
 
 <p align="center">
