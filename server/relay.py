@@ -911,6 +911,13 @@ SITES = {
     # no web version (Xash3D has none): the page links only the downloads
     "halflife": {"name": "Half-Life Chosen", "brand": "HALF-LIFE", "repo": "AdrianPol-projects/Halflife-chosen",
                  "files": "valve folder", "game": "Half-Life", "drop_in": True, "web": False},
+    "doom": {"name": "Doom Chosen", "brand": "DOOM", "repo": "AdrianPol-projects/Doom-Chosen",
+             "files": "IWAD", "game": "Doom", "drop_in": False, "web": False,
+             "how": "Options &rsaquo; Multiplayer &rsaquo; Create Game with <em>Online Lobby</em> on."},
+    "quake": {"name": "Quake Chosen", "brand": "QUAKE", "repo": "AdrianPol-projects/Quake-Chosen",
+              "files": "Quake files", "game": "Quake", "drop_in": True, "web": False},
+    "doom3": {"name": "Doom 3 Chosen", "brand": "DOOM 3", "repo": "AdrianPol-projects/Doom3-Chosen",
+              "files": "base folder", "game": "Doom 3", "drop_in": False, "web": False},
 }
 SITE = os.environ.get("SITE", "blood").strip().lower()
 if SITE == "duke":   # the retired Duke Chosen site name
@@ -935,7 +942,7 @@ def site_page(html):
             .replace('<a href="play/">Play NotBlood in your browser</a> (bring your own Blood files)', links)
             .replace('MULTIPLAYER &rsaquo; ONLINE, or <a href="play/">play in your browser</a>.',
                      'MULTIPLAYER &rsaquo; ONLINE, or <a href="play/">play in your browser</a>.' if i.get("web", True)
-                     else 'its console: <code>online_host</code>.')
+                     else i.get("how", 'its console: <code>online_host</code>.'))
             .replace("<html lang=\"en\">", "<html lang=\"en\" data-site=\"%s\">" % SITE))
 
 
