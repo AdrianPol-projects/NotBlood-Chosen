@@ -915,9 +915,11 @@ SITES = {
              "files": "IWAD", "game": "Doom", "drop_in": False, "web": False,
              "how": "Options &rsaquo; Multiplayer &rsaquo; Create Game with <em>Online Lobby</em> on."},
     "quake": {"name": "Quake Chosen", "brand": "QUAKE", "repo": "AdrianPol-projects/Quake-Chosen",
-              "files": "Quake files", "game": "Quake", "drop_in": True, "web": False},
+              "files": "Quake files", "game": "Quake", "drop_in": True, "web": False,
+              "how": "Quake III: main menu &rsaquo; ONLINE; Quake and Quake II: the console, <code>online_host</code>."},
     "doom3": {"name": "Doom 3 Chosen", "brand": "DOOM 3", "repo": "AdrianPol-projects/Doom3-Chosen",
-              "files": "base folder", "game": "Doom 3", "drop_in": False, "web": False},
+              "files": "base folder", "game": "Doom 3", "drop_in": False, "web": False,
+              "how": "the console: <code>online_password</code> (private lobbies only), then <code>online_host</code>."},
 }
 SITE = os.environ.get("SITE", "blood").strip().lower()
 if SITE == "duke":   # the retired Duke Chosen site name
