@@ -908,9 +908,8 @@ SITES = {
                "files": "DUKE3D.GRP", "game": "Duke Nukem 3D", "drop_in": True},
     "sw": {"name": "SW Chosen", "brand": "SHADOW WARRIOR", "repo": "AdrianPol-projects/ShadowWarrior-Chosen",
            "files": "SW.GRP", "game": "Shadow Warrior", "drop_in": False},
-    # no web version (Xash3D has none): the page links only the downloads
     "halflife": {"name": "Half-Life Chosen", "brand": "HALF-LIFE", "repo": "AdrianPol-projects/Halflife-chosen",
-                 "files": "valve folder", "game": "Half-Life", "drop_in": True, "web": False},
+                 "files": "valve folder", "game": "Half-Life", "drop_in": True},
     "doom": {"name": "Doom Chosen", "brand": "DOOM", "repo": "AdrianPol-projects/Doom-Chosen",
              "files": "IWAD", "game": "Doom", "drop_in": False,
              "how": "Options &rsaquo; Multiplayer &rsaquo; Create Game with <em>Online Lobby</em> on."},
@@ -984,6 +983,7 @@ WEB_TYPES = {
     ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
     ".data": "application/octet-stream", ".webmanifest": "application/manifest+json", ".png": "image/png",
     ".woff2": "font/woff2", ".txt": "text/plain", ".pk3": "application/octet-stream", ".pak": "application/octet-stream",
+    ".so": "application/wasm",
 }
 WEB_MISSING_HTML = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>%s</title><body style="background:#070202;color:#e8dcd6;font:18px system-ui;padding:2em">
