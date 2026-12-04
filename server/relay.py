@@ -912,7 +912,7 @@ SITES = {
     "halflife": {"name": "Half-Life Chosen", "brand": "HALF-LIFE", "repo": "AdrianPol-projects/Halflife-chosen",
                  "files": "valve folder", "game": "Half-Life", "drop_in": True, "web": False},
     "doom": {"name": "Doom Chosen", "brand": "DOOM", "repo": "AdrianPol-projects/Doom-Chosen",
-             "files": "IWAD", "game": "Doom", "drop_in": False, "web": False,
+             "files": "IWAD", "game": "Doom", "drop_in": False,
              "how": "Options &rsaquo; Multiplayer &rsaquo; Create Game with <em>Online Lobby</em> on."},
     "quake": {"name": "Quake Chosen", "brand": "QUAKE", "repo": "AdrianPol-projects/Quake-Chosen",
               "files": "Quake files", "game": "Quake", "drop_in": True,
