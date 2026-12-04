@@ -223,3 +223,8 @@ body.theme-blood {
 .theme-blood .map-wrap { background: #000; border-color: #4d1212; box-shadow: 0 0 0 1px #000, 0 6px 22px rgba(0, 0, 0, .7); }
 .theme-blood .badge.playing { color: #e0b35a; border-color: #6a4a1a; }
 .muted a, .login-box a { color: var(--accent, #d23c3c); }
+
+/* "Join in browser" under a lobby (app.js joinLink) */
+.lobby-box { display: flex; flex-direction: column; gap: 4px; }
+.lobby-box .lobby { width: 100%; }
+a.join { align-self: flex-start; font-size: 0.9em; padding: 4px 10px; border: 1px solid currentColor; border-radius: 6px; text-decoration: none; }

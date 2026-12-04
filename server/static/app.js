@@ -316,6 +316,21 @@ function lobbyState(l) {
   return `<span class="badge playing">Playing</span>`;
 }
 
+// a lobby the browser version can join right now: the game's web page with ?join=<lobby>
+// (Quake Chosen's site has a page per game: the lobby's game folder says which)
+function joinLink(l) {
+  if (l.kind !== "online" || l.players.length >= l.max) return "";
+  if (l.state !== "waiting" && l.join === "closed") return "";
+  let page = "play/";
+  if (SITE === "quake") {
+    const mod = (l.mod || "").toLowerCase();
+    page += ["baseq2", "xatrix", "rogue", "3zb2", "ctf"].includes(mod) ? "quake2/"
+      : ["baseq3", "missionpack"].includes(mod) ? "quake3/" : "quake1/";
+  }
+  const how = l.private ? " (password)" : l.state !== "waiting" && l.join === "ask" ? " (the host lets you in)" : "";
+  return `<a class="join" href="${page}?join=${encodeURIComponent(l.name)}">Join in browser${how}</a>`;
+}
+
 function renderOverview() {
   const list = $("#lobby-list");
   list.innerHTML = "";
@@ -330,7 +345,16 @@ function renderOverview() {
       ${l.mod ? `<span class="muted">Mod: ${esc(l.mod)}</span>` : ""}
       ${l.started ? `<span class="muted">Running for ${fmtTime(Date.now() / 1000 - l.started)}</span>` : ""}`;
     b.addEventListener("click", () => { userPicked = true; watch(l.name); });
-    list.appendChild(b);
+    const join = joinLink(l);
+    if (join) {
+      const box = document.createElement("div");
+      box.className = "lobby-box";
+      box.appendChild(b);
+      box.insertAdjacentHTML("beforeend", join);
+      list.appendChild(box);
+    } else {
+      list.appendChild(b);
+    }
   }
 }
 

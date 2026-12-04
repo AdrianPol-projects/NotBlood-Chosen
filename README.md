@@ -58,6 +58,25 @@ Building: `release.yml` (desktop and Android), `platform/Android`, `platform/iOS
 ### Downloads
 Download for Windows/Linux can be found on [https://github.com/clipmove/NotBlood/releases](https://github.com/clipmove/NotBlood/releases)
 
+## Public online lobbies
+
+Anybody can play online, with no account, no key and no port forwarding: the public server
+**[blood.pi-mole.com](https://blood.pi-mole.com/)** keeps a list of lobbies that everyone sees and can join. Desktop, Android and browser
+players play together (everybody needs the same version).
+
+- **Host a lobby:** MULTIPLAYER › **ONLINE** › HOST A LOBBY (bots and the match type are in the game options). In a web browser: open **https://blood.pi-mole.com/play/**, pick your game files once
+  (they stay in the browser), then host the same way.
+- **Join a lobby:** MULTIPLAYER › ONLINE › FIND LOBBIES, then pick one (command line: `-online_join "name"`). Or open **https://blood.pi-mole.com/**, the live page with every lobby, and click
+  **Join in browser** under one: the game starts in the browser and goes straight into that lobby.
+- **Lobby settings** (the host):
+  - **Password** (optional): makes the lobby private: only players who type the same password get in.
+  - Blood's network game keeps every machine in step from the first moment, so players join a lobby before its
+    game starts (not during it).
+- **Limits:** the server is a small Raspberry Pi, so it runs at most **4 public lobbies of this game at once**
+  (and a limited number of players). When they are all taken, a new lobby says the server is busy: try again later.
+  Whoever has the server's **key** (ONLINE › *KEY*) can always host and connect, even when the public slots are full.
+
+
 ### Features
 * Switch to last active weapon if TNT/spray can is active when entering water
 * Basic room over room support for positional audio ([before](https://clipmove.github.io/notbloodvids/roomoverroomaudio_before.mp4)/[after](https://clipmove.github.io/notbloodvids/roomoverroomaudio_after.mp4))
