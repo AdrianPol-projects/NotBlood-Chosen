@@ -915,10 +915,10 @@ SITES = {
              "files": "IWAD", "game": "Doom", "drop_in": False, "web": False,
              "how": "Options &rsaquo; Multiplayer &rsaquo; Create Game with <em>Online Lobby</em> on."},
     "quake": {"name": "Quake Chosen", "brand": "QUAKE", "repo": "AdrianPol-projects/Quake-Chosen",
-              "files": "Quake files", "game": "Quake", "drop_in": True, "web": False,
+              "files": "Quake files", "game": "Quake", "drop_in": True,
               "how": "Quake III: main menu &rsaquo; ONLINE; Quake and Quake II: the console, <code>online_host</code>."},
     "doom3": {"name": "Doom 3 Chosen", "brand": "DOOM 3", "repo": "AdrianPol-projects/Doom3-Chosen",
-              "files": "base folder", "game": "Doom 3", "drop_in": False, "web": False,
+              "files": "base folder", "game": "Doom 3", "drop_in": False,
               "how": "the console: <code>online_password</code> (private lobbies only), then <code>online_host</code>."},
 }
 SITE = os.environ.get("SITE", "blood").strip().lower()
@@ -983,7 +983,7 @@ WEB_MAX_ZIP = 200 * 1024 * 1024
 WEB_TYPES = {
     ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
     ".data": "application/octet-stream", ".webmanifest": "application/manifest+json", ".png": "image/png",
-    ".woff2": "font/woff2", ".txt": "text/plain",
+    ".woff2": "font/woff2", ".txt": "text/plain", ".pk3": "application/octet-stream", ".pak": "application/octet-stream",
 }
 WEB_MISSING_HTML = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>%s</title><body style="background:#070202;color:#e8dcd6;font:18px system-ui;padding:2em">
@@ -1003,6 +1003,11 @@ async def play(request):
         path.relative_to(root)
     except (ValueError, OSError):
         raise web.HTTPNotFound()
+    if path.is_dir():
+        # a game's own page in a sub-folder (Quake Chosen: quake1/, quake3/)
+        if not name.endswith("/"):
+            raise web.HTTPFound("/play/" + name + "/")
+        path = path / "index.html"
     if not path.is_file():
         if name == "index.html":
             return web.Response(text=WEB_MISSING_HTML, content_type="text/html", status=503,
