@@ -121,15 +121,15 @@ async function hmacHex(k, msg) {
 }
 
 function showLogin(msg) {
-  $("#app").classList.add("hidden");
   $("#login").classList.remove("hidden");
   $("#login-error").textContent = msg || "";
   $("#key").focus();
 }
 
 let retry = 0;
+let keyOk = false; // the server took our key: priority lobbies are shown too
+function closeLogin() { $("#login").classList.add("hidden"); }
 function connect() {
-  if (!key) return showLogin();
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(`${proto}//${location.host}/dash`);
   let authed = false;
@@ -138,7 +138,8 @@ function connect() {
     if (!authed) {
       const f = data.split("\t");
       if (f[0] === "challenge") {
-        ws.send("auth\t" + await hmacHex(key, f[1]));
+        if (!key && f[2] !== "public") { ws.onclose = null; ws.close(); return showLogin("This server needs its key."); }
+        ws.send("auth\t" + (key ? await hmacHex(key, f[1]) : "0".repeat(64)));
         return;
       }
       if (f[0] === "error") {
@@ -152,8 +153,12 @@ function connect() {
     if (msg.op === "ok") {
       authed = true; retry = 0;
       history = msg.history || [];
-      $("#login").classList.add("hidden");
-      $("#app").classList.remove("hidden");
+      keyOk = msg.key !== false;
+      if (key && !keyOk) {  // a public server lets us in anyway, without the priority lobbies
+        key = null; store.del("nbl-key"); sessionStorage.removeItem("nbl-key");
+        showLogin("Wrong key");
+      } else if (key) closeLogin();
+      showKeyState();
       $("#conn").classList.add("on");
       if (current) watch(current);
       renderHistory();
@@ -168,11 +173,19 @@ function connect() {
   };
   ws.onclose = () => {
     $("#conn").classList.remove("on");
-    if (!key) return;
     retry = Math.min(retry + 1, 10);
     setTimeout(connect, 500 * retry);
   };
 }
+
+function showKeyState() {
+  const on = !!key && keyOk;
+  $("#btn-key").textContent = on ? "Key \u2713" : "Key";
+  $("#btn-key").classList.toggle("on", on);
+  $("#play-key").classList.toggle("hidden", !on);
+}
+$("#btn-key").addEventListener("click", () => showLogin());
+$("#login-cancel").addEventListener("click", closeLogin);
 
 $("#login-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -187,7 +200,8 @@ $("#logout").addEventListener("click", () => {
   key = null; store.del("nbl-key"); sessionStorage.removeItem("nbl-key");
   if (ws) { ws.onclose = null; ws.close(); }
   $("#settings").classList.add("hidden");
-  showLogin();
+  keyOk = false; showKeyState();
+  connect();
 });
 
 function watch(name) {
@@ -311,6 +325,7 @@ function renderTabs() {
 }
 
 function lobbyState(l) {
+  if (l.priority) return `<span class="badge priority">Priority</span> ` + lobbyState({ ...l, priority: false });
   if (l.state === "waiting") return `<span class="badge waiting">Waiting for players ${l.players.length}/${l.max}</span>`;
   if (l.kind === "lan") return `<span class="badge playing">LAN game</span>`;
   return `<span class="badge playing">Playing</span>`;
@@ -335,7 +350,7 @@ function renderOverview() {
   const list = $("#lobby-list");
   list.innerHTML = "";
   $("#no-lobbies").classList.toggle("hidden", lobbies.length > 0);
-  for (const l of lobbies) {
+  for (const l of [...lobbies].sort((a, b) => (b.priority ? 1 : 0) - (a.priority ? 1 : 0))) {
     const b = document.createElement("button");
     b.className = "lobby";
     const s = l.stats;

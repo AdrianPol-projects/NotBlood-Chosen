@@ -110,6 +110,14 @@ function haveGameData() {
 // reloaded while playing (Safari does that when it runs short of memory) is noticed through
 // sessionStorage, which a reload keeps.
 
+// the server key the server's page remembers (its Key button): lobbies hosted with it are priority lobbies
+function pageKey() {
+    var k = null;
+    try { k = JSON.parse(localStorage.getItem('nbl-key')); } catch (e) { /* none */ }
+    try { k = k || sessionStorage.getItem('nbl-key'); } catch (e) { /* none */ }
+    return typeof k === 'string' ? k.replace(/[^\x21-\x7e]/g, '').slice(0, 47) : '';
+}
+
 var CRASH_KEY = 'notbloodCrash', PLAYING_KEY = 'notbloodPlaying';
 
 function storageGet(store, key) {
@@ -618,6 +626,8 @@ $('play').onclick = function () {
     // online lobby (the server's page links lobbies this way)
     var args = (window.notbloodArgs || []).slice();
     var join = (new URLSearchParams(location.search).get('join') || '').replace(/[^A-Za-z0-9 _.\-]/g, '').slice(0, 24);
+    var key = pageKey();
+    if (key) args.push('-online_key', key);
     if (join) args.push('-online_join', join);
     setTimeout(function () { game.callMain(args); }, 50);
 };

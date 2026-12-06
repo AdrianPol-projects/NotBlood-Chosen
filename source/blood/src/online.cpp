@@ -42,6 +42,7 @@ See the GNU General Public License for more details.
 
 char gOnlineServer[64];
 char gOnlineKey[48];
+char gOnlineKeyArg[48];  // -online_key, over the key the config loads after the command line
 char gOnlineLobby[25];
 char gOnlineLobbyPassword[25];
 int gOnlineReportLan;
@@ -649,6 +650,11 @@ static void buildMap(std::string &s)
 
 void onlineFrame(void)
 {
+    if (gOnlineKeyArg[0])
+    {
+        Bstrncpyz(gOnlineKey, gOnlineKeyArg, sizeof(gOnlineKey));
+        gOnlineKeyArg[0] = 0;
+    }
     if (gOnlineMode == kOnlineNone)
         return;
 

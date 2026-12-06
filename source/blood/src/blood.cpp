@@ -1988,6 +1988,7 @@ void ParseOptions(void)
             if (OptArgc < 1)
                 ThrowError("Missing argument");
             Bstrncpyz(gOnlineKey, OptArgv[0], sizeof(gOnlineKey));
+            Bstrncpyz(gOnlineKeyArg, OptArgv[0], sizeof(gOnlineKeyArg));
             break;
         case 68: // online_lobby
             if (OptArgc < 1)

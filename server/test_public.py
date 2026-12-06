@@ -44,6 +44,16 @@ async def main():
         vip_line = [l for l in lines if l.startswith("VIP\t")][0].split("\t")
         assert vip_line[10] == "ask", vip_line
 
+        # the web page: without the key it shows the public lobbies only, with it the priority ones too
+        for k, want in (("", False), (KEY, True)):
+            d = await login(s, "/dash", key=k, extra=())
+            assert '"key":%s' % ("true" if want else "false") in (await d.receive_str()).replace(" ", "")
+            m = await d.receive_str()
+            while '"op":"state"' not in m:
+                m = await d.receive_str()
+            assert ('"VIP"' in m) == want and '"Public 0"' in m, (k, m[:200])
+            await d.close()
+
         # "ask": a player asks while the game runs, the host says yes / no
         await vip.send_str("state\tplaying")
         a = await ok(await login(s, "/ws", key=""))

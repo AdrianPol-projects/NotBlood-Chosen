@@ -29,6 +29,7 @@ enum
 
 extern char gOnlineServer[64];
 extern char gOnlineKey[48];
+extern char gOnlineKeyArg[48];
 extern char gOnlineLobby[25];
 extern char gOnlineLobbyPassword[25]; // private lobbies: hosting with one makes the lobby private
 extern int gOnlineReportLan;  // show hosted LAN games on the dashboard

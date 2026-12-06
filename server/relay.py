@@ -189,6 +189,7 @@ class Lobby:
             "players": [self.host_name] + [c.player_name for c in self.clients.values()],
             "bots": self.bots,
             "private": bool(self.password),
+            "priority": self.trusted,
             "join": self.join_policy,
             "user_map": self.map_file[0] if self.map_file else None,
             "chat": [list(c) for c in self.chat],
@@ -250,11 +251,12 @@ class Relay:
             self.save_history()
         log.info("lobby %r closed", lobby.name)
 
-    def snapshot(self):
+    def snapshot(self, with_key=True):
+        """with_key False: what the public page shows (the lobbies hosted with the key stay hidden)."""
         return {
             "op": "state",
             "time": time.time(),
-            "lobbies": [l.summary() for l in self.lobbies.values()],
+            "lobbies": [l.summary() for l in self.lobbies.values() if with_key or not l.trusted],
         }
 
 
@@ -807,6 +809,7 @@ class Dash:
         self.watching = None
         self.sent_map = None
         self.busy = False  # an update is still on its way to this browser
+        self.trusted = False  # knows the server key: also sees the lobbies hosted with it
 
     async def send_str(self, text, timeout=10):
         if not self.ws.closed:
@@ -831,7 +834,7 @@ class Dash:
             await self.send_str(snap, timeout=5)
             if self.watching:
                 lobby = relay.lobbies.get(str(self.watching).lower())
-                if lobby:
+                if lobby and (self.trusted or not lobby.trusted):
                     await self.send_map(lobby)
         finally:
             self.busy = False
@@ -845,9 +848,11 @@ async def dash_ws(request):
     await ws.prepare(request)
     dash = Dash(ws)
     try:
-        if await authenticate(ws, ip, PUBLIC_DASHBOARD) is None:
+        auth = await authenticate(ws, ip, PUBLIC_DASHBOARD)
+        if auth is None:
             return ws
-        await dash.send({"op": "ok", "history": relay.history[-30:]})
+        dash.trusted = auth[1]
+        await dash.send({"op": "ok", "key": dash.trusted, "history": relay.history[-30:]})
         relay.dashboards.add(dash)
         async for msg in ws:
             if msg.type != WSMsgType.TEXT:
@@ -860,7 +865,7 @@ async def dash_ws(request):
                 dash.watching = req.get("lobby")
                 dash.sent_map = None
                 lobby = relay.lobbies.get(str(dash.watching).lower())
-                if lobby:
+                if lobby and (dash.trusted or not lobby.trusted):
                     await dash.send_map(lobby)
             elif req.get("op") == "history":
                 await dash.send({"op": "history", "history": relay.history[-30:]})
@@ -876,13 +881,13 @@ async def dash_pusher(app):
             await asyncio.sleep(DASH_INTERVAL)
             if not relay.dashboards:
                 continue
-            snap = json.dumps(relay.snapshot(), separators=(",", ":"))
+            snaps = {k: json.dumps(relay.snapshot(k), separators=(",", ":")) for k in (True, False)}
             # each browser on its own: a slow one (a phone on a bad network) skips updates
             # instead of holding up the others
             for d in list(relay.dashboards):
                 if not d.ws.closed and not d.busy:
                     d.busy = True
-                    asyncio.create_task(d.push(snap))
+                    asyncio.create_task(d.push(snaps[d.trusted]))
     task = asyncio.create_task(loop())
     yield
     task.cancel()
@@ -935,12 +940,11 @@ def site_page(html):
     if SITE == "blood":
         return html
     i = SITE_INFO
-    downloads = '<a href="https://github.com/%s/releases">Downloads</a>' % i["repo"]
-    links = ('<a href="play/">Play %s in your browser</a> (bring your own %s) &middot; %s' % (i["game"], i["files"], downloads)
-             if i.get("web", True) else '%s (bring your own %s)' % (downloads, i["files"]))
     return (html.replace("<title>NotBlood Live</title>", "<title>%s Live</title>" % i["name"])
             .replace("NOTBLOOD <em>LIVE</em>", "%s <em>LIVE</em>" % i["brand"])
-            .replace('<a href="play/">Play NotBlood in your browser</a> (bring your own Blood files)', links)
+            .replace('<span class="g">NotBlood</span>', '<span class="g">%s</span>' % i["game"])
+            .replace('<span class="f">Blood files</span>', '<span class="f">%s</span>' % i["files"])
+            .replace("AdrianPol-projects/NotBlood-Chosen/releases", "%s/releases" % i["repo"])
             .replace('MULTIPLAYER &rsaquo; ONLINE, or <a href="play/">play in your browser</a>.',
                      'MULTIPLAYER &rsaquo; ONLINE, or <a href="play/">play in your browser</a>.' if i.get("web", True)
                      else i.get("how", 'its console: <code>online_host</code>.'))
