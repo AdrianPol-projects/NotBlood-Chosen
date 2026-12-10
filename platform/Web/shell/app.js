@@ -297,13 +297,24 @@ async function importPicked(fileList) {
 // browser has none yet); Windows leftovers (settings, screenshots, the desktop notblood.pk3) stay out
 var SERVER_SKIP = /\.(cfg|png)$|(^|\/)(notblood\.pk3|reshade[^\/]*|texturecache[^\/]*)$/i;
 async function importFromServer() {
-    var url = new URLSearchParams(location.search).get('import') || '';
+    var asked = new URLSearchParams(location.search).get('import') || '';
+    // no link (the app on the home screen, or /play/ opened by hand): the server's own files all the same,
+    // when this browser has the password for them (blood.pi-mole.com/files)
+    var url = asked || '/playnow/blood.zip';
     if (!/^\/playnow\/[\w.\-]+\.zip$/.test(url) || haveGameData()) return;
+    if (!asked) {
+        try {
+            var h = await fetch(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' });
+            if (h.status === 403) $('serverFiles').hidden = false;  // there are files here, behind the password
+            if (!h.ok) return;
+        } catch (e) { return; }
+    }
     importing = true;
     try {
         $('importText').textContent = 'Downloading the game files...';
         var r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
-        if (!r.ok) throw new Error(r.status === 404 ? 'open /playnow/ and enter the password first' : 'HTTP ' + r.status);
+        if (r.status === 403) $('serverFiles').hidden = false;
+        if (!r.ok) throw new Error(r.status === 403 || r.status === 404 ? 'enter the password first' : 'HTTP ' + r.status);
         var blob = await r.blob();
         blob.name = url;
         var entries = (await zipEntries(blob)).filter(function (e) { return !SERVER_SKIP.test(e.path); });
