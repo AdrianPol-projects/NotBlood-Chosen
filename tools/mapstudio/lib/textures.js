@@ -124,21 +124,21 @@
   };
 
   // themes: the textures a room gets unless it says otherwise
-  //   wall, floor, ceiling; door (door faces), jamb (the sides of doorways), lift (the sides of lifts and
+  //   outside (the outer walls of a building), wall, floor, ceiling; door (door faces), jamb (the sides of doorways), lift (the sides of lifts and
   //   ledges), trim (window sills, steps), outdoor floor, sky
   const THEMES = {
-    castle: { wall: 'stone', floor: 'flagstones', ceiling: 'stone_dark', door: 'door_wood_banded', jamb: 'stone_column', lift: 'stone_blocks', trim: 'stone_dark', sky: 'sky_night', ground: 'cobbles' },
-    manor: { wall: 'wood_panel', floor: 'wood_floor', ceiling: 'plaster', door: 'door_panelled', jamb: 'wood_dark', lift: 'wood_dark', trim: 'wood_dark', sky: 'sky_night', ground: 'grass' },
-    brick: { wall: 'brick_red', floor: 'wood_floor', ceiling: 'wood_planks', door: 'door_wood', jamb: 'wood_dark', lift: 'brick_red_dark', trim: 'stone_dark', sky: 'sky_night', ground: 'cobbles' },
-    church: { wall: 'stone_blocks', floor: 'marble', ceiling: 'stone_dark', door: 'door_carved', jamb: 'stone_column', lift: 'stone_blocks', trim: 'marble_light', sky: 'sky_night', ground: 'flagstones' },
-    crypt: { wall: 'cobble_wall', floor: 'flagstones_green', ceiling: 'rock_dark', door: 'door_iron', jamb: 'cobble_strip', lift: 'stone_dark', trim: 'stone_dark', sky: 'sky_night', ground: 'dirt' },
-    cave: { wall: 'cave', floor: 'dirt', ceiling: 'rock_brown', door: 'door_barn', jamb: 'rock_layered', lift: 'rock_layered', trim: 'rock_brown', sky: 'sky_dusk', ground: 'dirt' },
-    industrial: { wall: 'metal_riveted', floor: 'diamond_plate', ceiling: 'metal_dark', door: 'door_metal', jamb: 'pipe_ribbed', lift: 'metal_dark', trim: 'metal_frame', sky: 'sky_dusk', ground: 'gravel' },
-    hell: { wall: 'flesh_rock', floor: 'organic', ceiling: 'flesh_teeth', door: 'door_red', jamb: 'skulls', lift: 'flesh_chains', trim: 'skulls', sky: 'sky_red', ground: 'lava_rock' },
-    garden: { wall: 'stone_moss', floor: 'grass', ceiling: 'wood_dark', door: 'gate_ornate', jamb: 'stone_column', lift: 'stone_moss', trim: 'stone_moss', sky: 'sky_night', ground: 'grass' },
-    snow: { wall: 'brick_snow', floor: 'cobbles_snow', ceiling: 'wood_snow', door: 'door_snow', jamb: 'wood_snow', lift: 'brick_snow', trim: 'cobbles_snow', sky: 'sky_dusk', ground: 'cobbles_snow' },
-    warehouse: { wall: 'wood_boards', floor: 'wood_planks', ceiling: 'metal_corrugated', door: 'door_barn', jamb: 'wood_dark', lift: 'crate', trim: 'wood_dark', sky: 'sky_dusk', ground: 'gravel' },
-    tomb: { wall: 'sandstone', floor: 'stone_tiles_brown', ceiling: 'sandstone', door: 'door_carved', jamb: 'stone_column', lift: 'sandstone', trim: 'sandstone', sky: 'sky_dusk', ground: 'sand' },
+    castle: { outside: 'stone', wall: 'stone', floor: 'flagstones', ceiling: 'stone_dark', door: 'door_wood_banded', jamb: 'stone_column', lift: 'stone_blocks', trim: 'stone_dark', sky: 'sky_night', ground: 'cobbles' },
+    manor: { outside: 'brick_brown', wall: 'wood_panel', floor: 'wood_floor', ceiling: 'plaster', door: 'door_panelled', jamb: 'wood_dark', lift: 'wood_dark', trim: 'wood_dark', sky: 'sky_night', ground: 'grass' },
+    brick: { outside: 'brick_red', wall: 'brick_red', floor: 'wood_floor', ceiling: 'wood_planks', door: 'door_wood', jamb: 'wood_dark', lift: 'brick_red_dark', trim: 'stone_dark', sky: 'sky_night', ground: 'cobbles' },
+    church: { outside: 'stone_blocks', wall: 'stone_blocks', floor: 'marble', ceiling: 'stone_dark', door: 'door_carved', jamb: 'stone_column', lift: 'stone_blocks', trim: 'marble_light', sky: 'sky_night', ground: 'flagstones' },
+    crypt: { outside: 'cobble_wall', wall: 'cobble_wall', floor: 'flagstones_green', ceiling: 'rock_dark', door: 'door_iron', jamb: 'cobble_strip', lift: 'stone_dark', trim: 'stone_dark', sky: 'sky_night', ground: 'dirt' },
+    cave: { outside: 'rock_brown', wall: 'cave', floor: 'dirt', ceiling: 'rock_brown', door: 'door_barn', jamb: 'rock_layered', lift: 'rock_layered', trim: 'rock_brown', sky: 'sky_dusk', ground: 'dirt' },
+    industrial: { outside: 'metal_corrugated', wall: 'metal_riveted', floor: 'diamond_plate', ceiling: 'metal_dark', door: 'door_metal', jamb: 'pipe_ribbed', lift: 'metal_dark', trim: 'metal_frame', sky: 'sky_dusk', ground: 'gravel' },
+    hell: { outside: 'flesh_rock', wall: 'flesh_rock', floor: 'organic', ceiling: 'flesh_teeth', door: 'door_red', jamb: 'skulls', lift: 'flesh_chains', trim: 'skulls', sky: 'sky_red', ground: 'lava_rock' },
+    garden: { outside: 'stone_moss', wall: 'stone_moss', floor: 'grass', ceiling: 'wood_dark', door: 'gate_ornate', jamb: 'stone_column', lift: 'stone_moss', trim: 'stone_moss', sky: 'sky_night', ground: 'grass' },
+    snow: { outside: 'brick_snow', wall: 'brick_snow', floor: 'cobbles_snow', ceiling: 'wood_snow', door: 'door_snow', jamb: 'wood_snow', lift: 'brick_snow', trim: 'cobbles_snow', sky: 'sky_dusk', ground: 'cobbles_snow' },
+    warehouse: { outside: 'wood_boards', wall: 'wood_boards', floor: 'wood_planks', ceiling: 'metal_corrugated', door: 'door_barn', jamb: 'wood_dark', lift: 'crate', trim: 'wood_dark', sky: 'sky_dusk', ground: 'gravel' },
+    tomb: { outside: 'sandstone', wall: 'sandstone', floor: 'stone_tiles_brown', ceiling: 'sandstone', door: 'door_carved', jamb: 'stone_column', lift: 'sandstone', trim: 'sandstone', sky: 'sky_dusk', ground: 'sand' },
   };
   THEMES.default = THEMES.castle;
 

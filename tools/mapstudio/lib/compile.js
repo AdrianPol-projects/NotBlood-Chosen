@@ -170,7 +170,7 @@
       const T2 = tpl(), u = use.u;
       let size;
       try { size = T2.size(use.name, u); } catch (e) { this.err(use.at, e.message, e.hint); return true; }
-      const anchor = this.anchorOf(use, size);
+      const anchor = T2.get(use.name).free ? [0, 0] : this.anchorOf(use, size);
       if (anchor === null) return false;
       if (anchor === false) return true;
       let out;
@@ -247,7 +247,7 @@
       }
       this.rooms = this.rooms.filter((r) => r.poly);
       for (const room of this.rooms) {
-        room.box = G.polyBox(room.poly);
+        room.box = G.polyBox(room.polys ? [].concat(...room.polys) : room.poly);
         let d = 0, p = room.parent; while (p) { d++; p = p.parent; } room.depth = d;
       }
       // rooms inside other rooms without saying so: the smallest top-level room around them is the parent
@@ -295,7 +295,12 @@
       const r = room.src, at = room.at;
       let poly = null;
       const sz = this.size(r, at);
-      if (r.rect !== undefined) {
+      if (r.rects !== undefined) {
+        // one room made of several rectangles (hedges of a maze, an L-shaped hall)
+        if (!Array.isArray(r.rects) || !r.rects.length || !r.rects.every((q) => Array.isArray(q) && q.length === 4 && q.every(isNum))) { this.err(at, '"rects" should be a list of [x1, y1, x2, y2]'); room.poly = null; return true; }
+        room.polys = r.rects.map((q) => G.rectPoly(...q.map((v) => Math.round(toNum(v)))));
+        poly = room.polys[0];
+      } else if (r.rect !== undefined) {
         if (!Array.isArray(r.rect) || r.rect.length !== 4 || !r.rect.every(isNum)) { this.err(at, '"rect" should be [x1, y1, x2, y2]'); room.poly = null; return true; }
         const [a, b, c, d] = r.rect.map((v) => Math.round(toNum(v)));
         poly = G.rectPoly(a, b, c, d);
@@ -364,7 +369,7 @@
         this.err(at, `room "${room.id}" has no shape`, 'give it "rect": [x1, y1, x2, y2], or "at": [x, y] and "size": [width, depth]');
         room.poly = null; return true;
       }
-      const b = G.polyBox(poly);
+      const b = room.polys ? G.polyBox([].concat(...room.polys)) : G.polyBox(poly);
       if (b[2] - b[0] < 16 || b[3] - b[1] < 16) { this.err(at, `room "${room.id}" is thinner than 16 units`, 'rooms need room for Caleb: at least 512 across'); room.poly = null; return true; }
       room.poly = poly;
       return true;
@@ -412,7 +417,7 @@
         floor: this.tex(pick(texObj, 'floor') ?? pick(r, 'floor_tex', 'floorTex', 'floorPic', 'ground'), at, 'the floor', room.sky && !p ? tt('ground') : p && !th ? p.tex.floor : tt('floor')),
         ceiling: this.tex(pick(texObj, 'ceiling', 'ceil') ?? pick(r, 'ceiling_tex', 'ceilTex', 'ceilPic'), at, 'the ceiling', p && !th ? p.tex.ceiling : tt('ceiling')),
         edge: this.tex(pick(texObj, 'edge', 'side', 'sides', 'step') ?? pick(r, 'edge_tex', 'side_tex', 'step_tex'), at, 'the edges', tt('lift')),
-        outside: this.tex(pick(texObj, 'outside', 'facade', 'exterior') ?? pick(r, 'outside_tex', 'facade'), at, 'the outside walls', null),
+        outside: this.tex(pick(texObj, 'outside', 'facade', 'exterior') ?? pick(r, 'outside_tex', 'facade'), at, 'the outside walls', r.walls && room.themeObj.outside ? T.tile(room.themeObj.outside) : null),
       };
       if (room.tex.floor === null) room.tex.floor = tt('floor');
       room.solidTex = room.solid ? this.tex(pick(texObj, 'wall') ?? pick(r, 'wall', 'wall_tex', 'tex'), at, 'the pillar', p ? p.tex.wall : tt('wall')) : null;
@@ -532,7 +537,7 @@
       if (p0 < span0 || p1 > span1) { this.warn(at, `${c.type} "${c.id}" didn't fit where asked; it was moved to fit`); p0 = clamp(p0, span0, span1 - w); p1 = p0 + w; }
       c.span = [p0, p1];
       // heights
-      const fA = this.floorAtEdge(A), fB = this.floorAtEdge(Bm);
+      const fA = this.floorAtEdge(A, Bm), fB = this.floorAtEdge(Bm, A);
       const lowCeil = Math.min(A.sky ? Infinity : A.ceil, Bm.sky ? Infinity : Bm.ceil);
       const floor = Math.max(fA, fB);
       if (Math.abs(fA - fB) > B.PLAYER.stepMax && c.type !== 'window') this.warn(at, `the floors of "${A.id}" (${fA}) and "${Bm.id}" (${fB}) differ by ${Math.abs(fA - fB)}; Caleb can't step that high`, 'add stairs, a ramp or a lift, or jump: up to about 600 is a jump');
@@ -631,7 +636,16 @@
     }
     isInside(inner, outer) { const a = inner.box, b = outer.box; return a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3]; }
     gapRect(g, from, to, p0, p1) { return g.axis === 'x' ? G.rectPoly(from, p0, to, p1) : G.rectPoly(p0, from, p1, to); }
-    floorAtEdge(r) { return r.move && r.move.kind === 'lift' ? r.floor : r.floor; }
+    // the floor of room r on its side facing room o (stairs and ramps are higher at one end)
+    floorAtEdge(r, o) {
+      const up = r.stairs ? { dir: r.stairs.dir, rise: r.stairs.rise } : r.slope && r.slope.floor ? r.slope.floor : null;
+      if (!up || !o || !o.box) return r.floor;
+      const a = r.box, b = o.box;
+      const dx = (b[0] + b[2]) / 2 - (a[0] + a[2]) / 2, dy = (b[1] + b[3]) / 2 - (a[1] + a[3]) / 2;
+      const toward = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+      const dot = toward[0] * up.dir[0] + toward[1] * up.dir[1];
+      return dot > 0.5 ? r.floor + up.rise : r.floor;
+    }
     newPiece(c, props) {
       const p = Object.assign({ kind: 'room', id: `${c.id}~${(c.pieces = c.pieces || []).length}`, conn: c, at: c.at, src: {}, parent: null, depth: 50, order: this.order++, sky: false, solid: false,
         light: 0, visibility: 0, slope: {}, themeObj: c.A.themeObj }, props);
@@ -690,6 +704,42 @@
       void ac; void bc;
     }
 
+    // ---- 4b. stairs: a room cut in steps ("stairs": {"dir": "east", "rise": 768}) ------------------------------
+    stairs() {
+      for (const room of this.rooms.slice()) {
+        const st = room.src && (room.src.stairs || room.src.steps);
+        if (!st || room.solid) continue;
+        const at = room.at;
+        const spec = st === true ? {} : typeof st === 'string' ? { dir: st } : st;
+        const d = DIRS[lower(spec.dir || spec.up || spec.toward || 'north')];
+        if (!d || (d[0] && d[1])) { this.err(at, `stairs "dir" should be north, south, east or west (the way you walk going up)`); continue; }
+        const rise = this.num(pick(spec, 'rise', 'height', 'up', 'by'), at, 'stairs rise', null);
+        if (rise === null) { this.err(at, 'stairs need "rise": how much higher the top step is than the floor'); continue; }
+        const b = room.box, len = d[0] ? b[2] - b[0] : b[3] - b[1];
+        let n = this.num(pick(spec, 'count', 'steps', 'n'), at, 'steps', Math.max(1, Math.ceil(Math.abs(rise) / 192)));
+        n = clamp(n, 1, 64);
+        if (len / n < 128) { this.warn(at, `the ${n} steps of "${room.id}" are only ${Math.round(len / n)} deep`, 'make the room longer or use fewer steps'); }
+        if (Math.abs(rise) / n > B.PLAYER.stepMax) this.warn(at, `each step of "${room.id}" is ${Math.round(Math.abs(rise) / n)} high; Caleb steps up at most ${B.PLAYER.stepMax}`, `use at least ${Math.ceil(Math.abs(rise) / 256)} steps`);
+        room.stairs = { dir: d, rise, n };
+        for (let i = 0; i < n; i++) {
+          // step 0 is at the low end; the last step is "rise" above the floor
+          const a = Math.round(len * i / n), z = Math.round(len * (i + 1) / n);
+          let poly;
+          if (d[0] > 0) poly = G.rectPoly(b[0] + a, b[1], b[0] + z, b[3]);
+          if (d[0] < 0) poly = G.rectPoly(b[2] - z, b[1], b[2] - a, b[3]);
+          if (d[1] > 0) poly = G.rectPoly(b[0], b[1] + a, b[2], b[1] + z);
+          if (d[1] < 0) poly = G.rectPoly(b[0], b[3] - z, b[2], b[3] - a);
+          const floor = room.floor + Math.round(rise * (i + 1) / n);
+          const step = Object.assign({}, room, { id: `${room.id}~step${i + 1}`, src: {}, poly, box: G.polyBox(poly), parent: room, depth: room.depth + 0.5, order: this.order++,
+            floor, ceil: room.sky ? room.ceil : Math.max(room.ceil, floor + 64), stepOf: room, move: null, secret: false, exit: null, teleport: null, ambient: null, slope: {} });
+          step.tex = Object.assign({}, room.tex, { edge: pick(spec, 'edge', 'side') !== undefined ? this.tex(pick(spec, 'edge', 'side'), at, 'the step edges', room.tex.edge) : T.tile(room.themeObj.trim) });
+          step.prio = room.prio + 1 + i * 0.001;
+          this.rooms.push(step);
+        }
+        if (room.ceil - (room.floor + rise) < B.PLAYER.minHeight && !room.sky) this.warn(at, `at the top of the stairs in "${room.id}" there are only ${room.ceil - room.floor - rise} units to the ceiling`, 'make the room taller');
+      }
+    }
+
     // ---- 5. walls around buildings ("walls": 128) ---------------------------------------------------------
     rings() {
       for (const room of this.rooms.slice()) {
@@ -713,18 +763,22 @@
     // ---- 6. sectors and walls ------------------------------------------------------------------------------
     geometry() {
       this.regionRooms = this.rooms.filter((r) => r.poly);
-      const regions = this.regionRooms.map((r) => ({ poly: r.poly, owner: r, prio: r.prio, solid: r.solid }));
+      const regions = [];
+      this.regionOwner = [];
+      for (const r of this.regionRooms) for (const poly of r.polys || [r.poly]) { regions.push({ poly, owner: r, prio: r.prio, solid: r.solid }); this.regionOwner.push(r); }
       const res = G.buildSectors(regions);
       for (const n of res.notes) this.warn('', 'geometry: ' + n);
       this.geo = res;
       for (const r of this.rooms) r.sectors = [];
       res.sectors.forEach((s, i) => s.owner.sectors.push(i));
+      // a staircase is its steps
+      for (const r of this.rooms) if (r.stepOf) r.stepOf.sectors.push(...r.sectors);
       for (const r of this.rooms) {
-        if (!r.solid && r.poly && !r.sectors.length) {
+        if (!r.solid && r.poly && !r.sectors.length && !r.stairs) {
           if (r.conn) this.warn(r.at, `part of "${r.conn.id}" was covered by other rooms and is gone`);
           else this.warn(r.at, `room "${r.id}" is completely covered by other rooms`, 'rooms listed later, and rooms inside rooms, are painted on top');
         }
-        if (!r.solid && r.sectors.length > 1 && !r.conn) this.note(r.at, `room "${r.id}" was cut into ${r.sectors.length} separate pieces by other rooms`);
+        if (!r.solid && r.sectors.length > 1 && !r.conn && !r.stairs && !r.polys) this.note(r.at, `room "${r.id}" was cut into ${r.sectors.length} separate pieces by other rooms`);
       }
       if (res.sectors.length > 4096) this.err('', `the map has ${res.sectors.length} sectors; Blood allows 4096 (1024 in the original game)`);
       else if (res.sectors.length > 1024) this.warn('', `the map has ${res.sectors.length} sectors; the original Blood allows 1024, NotBlood and other modern ports 4096`);
@@ -877,7 +931,7 @@
       // the solid region on the far side of a wall: walls know the region index on their right
       const ri = src.otherRegion;
       if (ri === undefined || ri < 0) return null;
-      return this.regionRooms[ri] || null;
+      return this.regionOwner[ri] || null;
     }
     alignWalls() {
       const MAP = this.map;
@@ -1124,6 +1178,12 @@
           if (t.health !== undefined) ext.health = clamp(this.num(t.health, at, 'health', 0), 0, 4095);
         }
         for (const [k2, v] of Object.entries(t.data || {})) ext['data' + k2.replace(/^data/, '')] = this.num(v, at, 'data', 0);
+        // a spawner makes a monster when triggered
+        if (def.type === 18) {
+          const what = pick(t, 'spawns', 'makes', 'monster_type', 'dude');
+          const md = what !== undefined ? B.thing(what) : B.thing('cultist');
+          if (!md || !md.dude) this.err(at, `"spawns": "${what}" is not a monster`, 'like "spawns": "axe zombie"'); else ext.data1 = md.type;
+        }
         for (const k2 of ['data1', 'data2', 'data3', 'data4']) if (t[k2] !== undefined) ext[k2] = this.num(t[k2], at, k2, 0);
         // where it appears
         const only = arr(t.only).map(lower);
@@ -1537,6 +1597,7 @@
         this.read();
         this.layout();
         this.props();
+        this.stairs();
         this.rings();
         this.connect();
         if (this.report.errors.length && !this.opts.keepGoing) return;
