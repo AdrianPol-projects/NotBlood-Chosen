@@ -27,6 +27,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -976,7 +977,8 @@ async def health(request):
 # The relay also serves NotBlood Chosen for web browsers at /play/: the page, the game (WebAssembly)
 # and its offline cache. It downloads the web build itself, from the newest release of WEB_REPO on
 # GitHub (the asset ending in -web.zip), when it starts, every WEB_UPDATE_HOURS and when someone opens
-# the page (at most every WEB_PAGE_CHECK_MINUTES), into WEB_DIR/current. Players bring their own Blood files; nothing of the game data is on the server.
+# the page (at most every WEB_PAGE_CHECK_MINUTES), into WEB_DIR/current. Players bring their own Blood files
+# (only /playnow/, below, can hold the owner's, behind a password).
 
 WEB_DIR = Path(os.environ.get("WEB_DIR", str(DATA_DIR / "web")))
 WEB_REPO = os.environ.get("WEB_REPO", SITE_INFO["repo"])
@@ -1026,6 +1028,113 @@ async def play(request):
     # FileResponse sends notblood.wasm.gz etc. instead when the browser takes gzip
     return web.FileResponse(path, headers=headers)
 
+
+# ---- /playnow/: the owner's own Blood files behind a password ---------------------------------------
+#
+# For testing on other devices: after PLAYNOW_PASSWORD the page plays the full game in the browser
+# without picking files (play/?import=/playnow/blood.zip, once per browser) or downloads blood.zip for
+# a native build. Off unless PLAYNOW_PASSWORD is set. The zip is uploaded with PLAYNOW_UPLOAD_TOKEN:
+#   curl -T blood.zip -H "Authorization: Bearer TOKEN" https://blood.pi-mole.com/playnow/blood.zip
+# Wrong passwords count in the same per-IP lockout as wrong keys (10 in 10 minutes).
+
+PLAYNOW_PASSWORD = os.environ.get("PLAYNOW_PASSWORD", "").strip()
+PLAYNOW_UPLOAD_TOKEN = os.environ.get("PLAYNOW_UPLOAD_TOKEN", "").strip()
+PLAYNOW_ZIP = DATA_DIR / "playnow" / "blood.zip"
+PLAYNOW_MAX_ZIP = 500 * 1024 * 1024
+PLAYNOW_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+<title>NotBlood: play now</title><link rel="stylesheet" href="/static/style.css"></head><body>
+<div class="screen"><div class="login-box">
+<div class="brand big"><span class="drop"></span>NOTBLOOD <em>PLAY NOW</em></div>
+%s
+</div></div></body></html>"""
+
+
+def playnow_cookie():
+    # changes with the password (and the token): a new password signs every device out
+    return hmac.new((PLAYNOW_UPLOAD_TOKEN + "\t" + PLAYNOW_PASSWORD).encode(), b"playnow", hashlib.sha256).hexdigest()
+
+
+def playnow_allowed(request):
+    return bool(PLAYNOW_PASSWORD) and hmac.compare_digest(request.cookies.get("playnow", ""), playnow_cookie())
+
+
+def playnow_page(body, status=200):
+    return web.Response(text=PLAYNOW_HTML % body, content_type="text/html", status=status,
+                        headers={"Cache-Control": "private, no-store"})
+
+
+def playnow_login_page(error=""):
+    return playnow_page('''<form method="post" action="/playnow/">
+<label for="pw">Password</label>
+<input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+<button type="submit">Open</button>
+<p class="error" role="alert">%s</p></form>''' % html.escape(error), 403 if error else 200)
+
+
+async def playnow_redirect(request):
+    raise web.HTTPFound("/playnow/")
+
+
+async def playnow(request):
+    if not PLAYNOW_PASSWORD:
+        raise web.HTTPNotFound()
+    if request.method == "POST":
+        ip = client_ip(request)
+        if guard.locked(ip):
+            return playnow_login_page("Too many wrong passwords: try again in 10 minutes")
+        form = await request.post()
+        if not hmac.compare_digest(str(form.get("password", "")).strip().encode(), PLAYNOW_PASSWORD.encode()):
+            guard.fail(ip)
+            return playnow_login_page("Wrong password")
+        resp = web.Response(status=303, headers={"Location": "/playnow/", "Cache-Control": "no-store"})
+        resp.set_cookie("playnow", playnow_cookie(), max_age=180 * 86400, path="/playnow", httponly=True, samesite="Lax",
+                        secure=request.secure or request.headers.get("X-Forwarded-Proto") == "https")
+        return resp
+    if not playnow_allowed(request):
+        return playnow_login_page()
+    if not PLAYNOW_ZIP.is_file():
+        return playnow_page('<p>blood.zip isn\'t on the server yet.</p>')
+    mb = round(PLAYNOW_ZIP.stat().st_size / 1048576)
+    return playnow_page('''<p><a class="play-btn" href="/play/?import=/playnow/blood.zip">Play Blood in this browser</a></p>
+<p class="muted">The first time the game files download into this browser (%d MB); after that the game starts
+right away. Already has Blood files: they stay.</p>
+<p><a class="play-btn" href="/playnow/blood.zip" download>Download blood.zip (%d MB)</a></p>
+<p class="muted">For a native build: unpack it into the game's folder.</p>''' % (mb, mb))
+
+
+async def playnow_zip(request):
+    if not playnow_allowed(request) or not PLAYNOW_ZIP.is_file():
+        raise web.HTTPNotFound()
+    # private: Cloudflare caches .zip files by default, and would hand it to anyone
+    return web.FileResponse(PLAYNOW_ZIP, headers={"Cache-Control": "private, no-store", "Content-Type": "application/zip",
+                                                  "Content-Disposition": 'attachment; filename="blood.zip"'})
+
+
+async def playnow_upload(request):
+    ip = client_ip(request)
+    want = "Bearer " + PLAYNOW_UPLOAD_TOKEN
+    if not PLAYNOW_UPLOAD_TOKEN or guard.locked(ip) or not hmac.compare_digest(request.headers.get("Authorization", ""), want):
+        guard.fail(ip)
+        raise web.HTTPForbidden()
+    PLAYNOW_ZIP.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PLAYNOW_ZIP.with_suffix(".tmp")
+    size = 0
+    try:
+        with open(tmp, "wb") as f:
+            async for chunk in request.content.iter_chunked(1 << 20):
+                size += len(chunk)
+                if size > PLAYNOW_MAX_ZIP:
+                    raise web.HTTPRequestEntityTooLarge(PLAYNOW_MAX_ZIP, size)
+                f.write(chunk)
+        with open(tmp, "rb") as f:
+            if f.read(4) != b"PK\x03\x04":
+                raise web.HTTPBadRequest(text="not a zip file")
+        tmp.replace(PLAYNOW_ZIP)
+    finally:
+        tmp.unlink(missing_ok=True)
+    log.info("playnow: blood.zip uploaded (%d bytes)", size)
+    return web.json_response({"ok": True, "size": size})
 
 def web_installed():
     try:
@@ -1164,6 +1273,10 @@ def make_app():
     app.router.add_static("/static/", STATIC_DIR, show_index=False)
     app.router.add_get("/play", play_redirect)
     app.router.add_get("/play/{path:.*}", play)
+    app.router.add_get("/playnow", playnow_redirect)
+    app.router.add_route("*", "/playnow/", playnow)
+    app.router.add_get("/playnow/blood.zip", playnow_zip)
+    app.router.add_put("/playnow/blood.zip", playnow_upload)
     app.cleanup_ctx.append(dash_pusher)
     app.cleanup_ctx.append(web_updater)
     return app

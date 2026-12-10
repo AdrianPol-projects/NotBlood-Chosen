@@ -264,6 +264,28 @@ async function importPicked(fileList) {
     importing = false;
 }
 
+// play/?import=/playnow/blood.zip: the server's /playnow/ page hands over the game files (only when this
+// browser has none yet); Windows leftovers (settings, screenshots, the desktop notblood.pk3) stay out
+var SERVER_SKIP = /\.(cfg|png)$|(^|\/)(notblood\.pk3|reshade[^\/]*|texturecache[^\/]*)$/i;
+async function importFromServer() {
+    var url = new URLSearchParams(location.search).get('import') || '';
+    if (!/^\/playnow\/[\w.\-]+\.zip$/.test(url) || haveGameData()) return;
+    importing = true;
+    try {
+        $('importText').textContent = 'Downloading the game files...';
+        var r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        if (!r.ok) throw new Error(r.status === 404 ? 'open /playnow/ and enter the password first' : 'HTTP ' + r.status);
+        var blob = await r.blob();
+        blob.name = url;
+        var entries = (await zipEntries(blob)).filter(function (e) { return !SERVER_SKIP.test(e.path); });
+        await importEntries(entries);
+    } catch (err) {
+        console.error(err);
+        $('importText').textContent = 'Downloading the game files failed: ' + err.message;
+    }
+    importing = false;
+}
+
 $('pickFiles').onchange = function () { importPicked(this.files); this.value = ''; };
 $('pickFolder').onchange = function () { importPicked(this.files); this.value = ''; };
 if (isAppleTouch()) $('pickFolderLabel').hidden = true;  // Safari on iPad can't pick folders
@@ -418,6 +440,7 @@ function notbloodLoaded() {
             if (err) console.warn('reading files:', err);
             refresh();
             showCrash();
+            importFromServer();
         });
     }).catch(function (err) {
         setLoad('The game could not start in this browser: ' + err);
