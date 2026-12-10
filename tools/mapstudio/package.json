@@ -5,7 +5,7 @@
   "private": true,
   "bin": { "msmap": "bin/msmap.js", "msmap-mcp": "bin/msmap-mcp.js" },
   "scripts": {
-    "test": "node tests/test_geometry.js && node tests/test_compile.js && node tests/test_templates.js && node tests/test_check.js"
+    "test": "node tests/test_geometry.js && node tests/test_compile.js && node tests/test_templates.js && node tests/test_check.js && node tests/test_links.js && node build.js --check && node tests/test_app.js"
   },
   "engines": { "node": ">=18" }
 }

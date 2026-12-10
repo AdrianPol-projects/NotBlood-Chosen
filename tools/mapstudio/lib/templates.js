@@ -475,7 +475,7 @@
       const W = B.W, H = B.H, bw = opt(p, 'width', 768, 512, 4096), d = opt(p, 'depth', 2048, 256, 16384), below = lower(p.below || 'pit');
       B.room({ id: '', rect: [0, 0, W, H], sink: d, liquid: below === 'pit' ? undefined : below, floor_tex: below === 'pit' ? 'rock_dark' : undefined, tex: { edge: 'rock_dark' } });
       const x0 = Math.round(W / 2 - bw / 2);
-      B.room({ id: 'deck', rect: [x0, 0, x0 + bw, H], in: '', raise: d, floor_tex: 'wood_floor', tex: { edge: 'wood_dark' } });
+      B.room({ id: 'deck', rect: [x0, 0, x0 + bw, H], in: '', raise: d, floor_tex: 'wood_planks', tex: { edge: 'wood_dark' } });
       if (opt(p, 'rails', true)) for (const [n, x] of [['rail_w', x0], ['rail_e', x0 + bw - 64]]) B.room({ id: n, rect: [x, 0, x + 64, H], in: 'deck', raise: 512, floor_tex: 'wood_dark', tex: { edge: 'wood_dark' } });
     },
   });

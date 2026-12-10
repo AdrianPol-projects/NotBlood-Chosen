@@ -77,6 +77,9 @@
         this.err(at, `unknown texture ${JSON.stringify(v)} for ${what}`, s.length ? 'did you mean ' + s.join(', ') + '?' : 'use a name from the texture list (msmap textures) or a tile number');
         return def;
       }
+      if (T.SEETHROUGH && T.SEETHROUGH.has(t) && /floor|ceiling|walls|door$|pillar|edges|outside|step/.test(what)) {
+        this.warn(at, `the texture ${JSON.stringify(v)} (tile ${t}) has see-through holes; on ${what} they show as magenta in the game`, 'pick a solid one (msmap textures ...); see-through ones are for bars, fences and windows');
+      }
       return t;
     }
     register(obj, id, at) {
@@ -1608,7 +1611,9 @@
       };
       // x-structure indices
       let n = 0;
-      for (const list of [out.sectors, out.walls, out.sprites]) { n = 0; for (const o of list) { if (o.ext && Object.keys(o.ext).length) o.extra = ++n; else { o.ext = null; o.extra = -1; } } }
+      // sectors and walls only need one when something is set; things made with one keep it even when it is
+      // empty (Blood stops on a monster without one: actor.cpp asserts every dude has an x-sprite)
+      for (const list of [out.sectors, out.walls, out.sprites]) { n = 0; for (const o of list) { if (o.ext && (Object.keys(o.ext).length || list === out.sprites)) o.extra = ++n; else { o.ext = null; o.extra = -1; } } }
       // the sprites: the x-structure is needed by things that do anything
       for (const list of [out.sectors, out.walls, out.sprites]) list.forEach((o, i) => { if (o.ext) o.ext.reference = i; });
       if (out.sprites.length > 16384) this.err('', `the map has ${out.sprites.length} sprites; the limit is 16384`);

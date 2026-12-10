@@ -132,3 +132,6 @@ a.out
 # web build
 /build-web/
 __pycache__/
+
+# Map Studio one-file build (node tools/mapstudio/build.js)
+/tools/mapstudio/dist/

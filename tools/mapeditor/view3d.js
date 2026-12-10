@@ -138,7 +138,7 @@
         };
         const bt = batch(pic, ceil ? 'c' : '');
         for (const t of tris) {
-          const order = ceil ? [t[0], t[2], t[1]] : t;
+          const order = ceil ? t : [t[0], t[2], t[1]]; // front faces into the room (the outside view culls back faces)
           for (const p of order) { const [u, v] = uv(p[0], p[1]); push(bt, p[0], -sz(s, p[0], p[1], ceil) / Z, p[1], u, v, c, sh); }
         }
       }
@@ -380,6 +380,8 @@ void main() {
     map.sprites.forEach((s, i) => { if (s.ext) all.push({ kind: 'sprite', i }); });
     const timers = [];
     let now = 0;
+    const gens = all.filter((o) => o.kind === 'sprite' && map.sprites[o.i].type === 700);
+    gens.forEach((o) => { const x = ext(o); x._next = (x.busyTime || 10) * 100; });
     const isZMotion = (s) => map.sectors[s].type === 600 || map.sectors[s].type === 602;
     // z motion sectors start where their state says (the game does the same when a level starts)
     map.sectors.forEach((s, i) => {
@@ -402,11 +404,27 @@ void main() {
         if (state && x.reTriggerA && x.waitTimeA) timers.push({ at: now + x.waitTimeA * 100, o, cmd: 0 });
         if (!state && x.reTriggerB && x.waitTimeB) timers.push({ at: now + x.waitTimeB * 100, o, cmd: 1 });
       } else if (x.waitTime && x.restState !== state) timers.push({ at: now + x.waitTime * 100, o, cmd: x.restState ? 1 : 0 });
-      if (x.command !== 5 && x.txID && ((state && x.triggerOn) || (!state && x.triggerOff))) send(x.txID, x.command, o);
+      if (x.command !== 5 && x.txID && ((state && x.triggerOn) || (!state && x.triggerOff))) {
+        // a hidden switch used as a relay passes the message on after its busy time (a delay)
+        const delay = o.kind === 'sprite' && map.sprites[o.i].type === 20 && x.busyTime ? x.busyTime * 100 : 0;
+        if (delay) timers.push({ at: now + delay, fn: () => send(x.txID, x.command, o) });
+        else send(x.txID, x.command, o);
+      }
     }
-    function operate(o, cmd) {
+    const stateOf = (o) => { const x = o && ext(o); return x ? (o.kind === 'sector' && isZMotion(o.i) ? (x._busy >= 1 ? 1 : 0) : x.state ? 1 : 0) : 0; };
+    function operate(o, cmd, from) {
       const x = ext(o);
       if (!x) return;
+      // "state" and "not state": the sender's own state
+      if (cmd === 2 || cmd === 4) cmd = (stateOf(from) ? 1 : 0) ^ (cmd === 4 ? 1 : 0);
+      if (o.kind === 'sprite' && map.sprites[o.i].type === 22 && cmd <= 1) {
+        // a combination switch counts: on adds one, off takes one; it is on when the count reaches the goal
+        const max = x.data3 || 256;
+        x.data1 = ((x.data1 || 0) + (cmd === 1 ? 1 : -1) + max) % max;
+        setState(o, x.data1 === x.data2 ? 1 : 0);
+        return;
+      }
+      if (o.kind === 'sprite' && map.sprites[o.i].type === 700) { setState(o, cmd === 0 ? 0 : cmd === 1 ? 1 : x.state ? 0 : 1); x._next = now + (x.busyTime || 10) * 100; return; }
       if (cmd === 6) { x.locked = 1; return; }
       if (cmd === 7) { x.locked = 0; return; }
       if (cmd === 8) { x.locked = x.locked ? 0 : 1; return; }
@@ -441,7 +459,7 @@ void main() {
       if (channel === 3) { say('(A message: text #' + Math.max(0, cmd - 64) + ')'); return; }
       if (channel === 4) { say('Level exit!'); return; }
       if (channel === 5) { say('Secret level exit!'); return; }
-      for (const o of all) { const x = ext(o); if (x.rxID === channel && o !== from) operate(o, cmd); }
+      for (const o of all) { const x = ext(o); if (x.rxID === channel && o !== from) operate(o, cmd, from); }
     }
     const KEY_NAMES = ['', 'skull key', 'eye key', 'fire key', 'dagger key', 'spider key', 'moon key', 'key 7'];
     function trigger(o, cmd) {
@@ -465,7 +483,9 @@ void main() {
       // moves doors and lifts on; true when anything moved (the level has to be drawn again)
       tick(dtMs) {
         now += dtMs;
-        for (let k = timers.length - 1; k >= 0; k--) if (timers[k].at <= now) { const t = timers.splice(k, 1)[0]; operate(t.o, t.cmd); }
+        for (let k = timers.length - 1; k >= 0; k--) if (timers[k].at <= now) { const t = timers.splice(k, 1)[0]; if (t.fn) t.fn(); else operate(t.o, t.cmd); }
+        // trigger generators: while on, they send every busy time
+        for (const o of gens) { const x = ext(o); if (x.state && x.txID && now >= (x._next || 0)) { x._next = now + Math.max(1, x.busyTime || 10) * 100; send(x.txID, x.command, o); } }
         let moved = false;
         for (const [s, m] of movers) {
           m.t = Math.min(m.dur, m.t + dtMs);
@@ -498,7 +518,7 @@ void main() {
     const info = overlay.querySelector('.v3d-info'), help = overlay.querySelector('.v3d-help'), msgEl = overlay.querySelector('.v3d-msg');
     if (!r) help.textContent = 'This browser has no WebGL, so there is no 3D view.';
     const textured = !!(r && gameTextures(r));
-    const hidden = new Set(); // sprites picked up
+    const hidden = options.hidden || new Set(); // sprites picked up (or hidden by the page)
     const ws = wallSectors(map);
     let mesh = buildMesh(map, { wallSector: ws, hidden });
     if (r) uploadInto(r, r.level, flatten(mesh.batches));
@@ -521,16 +541,16 @@ void main() {
       overlay.querySelectorAll('[data-m]').forEach((b) => b.classList.toggle('on', b.dataset.m === m || b.dataset.m === 'close'));
       overlay.classList.toggle('walking', m === 'walk');
       if (m === 'walk' && !started) { started = true; trig.start(); }
-      help.textContent = (m === 'walk'
+      help.textContent = options.help ? options.help(m, textured) : (m === 'walk'
         ? 'Left: move. Right: look. Use: doors, switches, lifts. Keyboard: WASD, mouse drag, E use, Space jump, Shift run. Sizes are close to Blood\'s; enemies stand still.'
         : 'Drag to turn the map, pinch or scroll to zoom. Ceilings are left out here; Walk shows them.')
         + (textured ? '' : ' (Load your Blood files in ☰ for the real textures.)');
       help.classList.remove('gone'); clearTimeout(help.t); help.t = setTimeout(() => help.classList.add('gone'), 8000);
       if (m === 'walk' && walker.st.sector < 0) info.textContent = 'No start inside a sector';
     }
-    const kd = (e) => { keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); if (e.code === 'KeyE' || e.code === 'Enter') usePressed = true; };
+    const kd = (e) => { if (options.onKey && options.onKey(e, api)) return; keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); if (e.code === 'KeyE' || e.code === 'Enter') usePressed = true; };
     const ku = (e) => { keys[e.code] = false; };
-    function close() { running = false; overlay.classList.remove('open', 'walking'); overlay.innerHTML = ''; window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); if (options.onClose) options.onClose(walker.st); }
+    function close() { running = false; if (document.pointerLockElement === cv) document.exitPointerLock(); document.removeEventListener('mousemove', mouseLook); overlay.classList.remove('open', 'walking'); overlay.innerHTML = ''; window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); if (options.onClose) options.onClose(walker.st); }
     overlay.querySelectorAll('[data-m]').forEach((b) => b.onclick = () => { if (b.dataset.m === 'close') close(); else setMode(b.dataset.m); });
     overlay.querySelector('.v3d-jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jumpPressed = true; });
     overlay.querySelector('.v3d-use').addEventListener('pointerdown', (e) => { e.preventDefault(); usePressed = true; });
@@ -541,7 +561,18 @@ void main() {
     const stickEl = overlay.querySelector('.v3d-stick'), knob = overlay.querySelector('.v3d-knob');
     const pinch = new Map();
     let pinchD = 0;
+    // a mouse in walk mode: click to look around with the mouse (pointer lock); then a click fires
+    function mouseLook(e) {
+      if (document.pointerLockElement !== cv || mode !== 'walk') return;
+      walker.st.ang += e.movementX * 0.0025; walker.st.pitch = Math.max(-1.2, Math.min(1.2, walker.st.pitch - e.movementY * 0.0025));
+    }
+    document.addEventListener('mousemove', mouseLook);
     cv.addEventListener('pointerdown', (e) => {
+      if (mode === 'walk' && e.pointerType === 'mouse' && options.pointerLock && cv.requestPointerLock) {
+        if (document.pointerLockElement === cv) { if (options.onFire) options.onFire(api); }
+        else cv.requestPointerLock();
+        return;
+      }
       cv.setPointerCapture(e.pointerId);
       if (mode === 'walk') {
         const half = cv.getBoundingClientRect().width / 2;
@@ -610,10 +641,12 @@ void main() {
     }
     // sprites facing the viewer
     function spriteBatches(eye) {
-      if (!textured) return [];
+      if (!textured && !options.markers) return [];
       const out = new Map();
       map.sprites.forEach((sp, i) => {
         if ((sp.cstat & 48) || editorOnly(sp) || hidden.has(i)) return;
+        if (options.spriteFilter && !options.spriteFilter(sp, i)) return;
+        if (!textured) { markerQuad(out, sp, eye); return; }
         const t = G().tile(sp.picnum);
         if (!t) return;
         const w = t.w * sp.xrepeat / 4, h = t.h * sp.yrepeat / 4;
@@ -639,6 +672,20 @@ void main() {
       let first = 0; const list = [...out.values()];
       for (const b of list) { b.count = b.pos.length / 3; b.first = first; first += b.count; }
       return list;
+    }
+    // without the game's tiles: a coloured stand-in the size of the thing (options.markers(sp) gives [r, g, b, w, h])
+    function markerQuad(out, sp, eye) {
+      const m = options.markers(sp);
+      if (!m) return;
+      const [cr, cg, cb, w, h] = m;
+      const dx = eye[0] - sp.x, dz = eye[2] - sp.y, l = Math.hypot(dx, dz) || 1, rx = -dz / l, rz = dx / l;
+      let y0 = -sp.z / Z;
+      if (sp.sectnum >= 0 && sp.sectnum < map.sectors.length) { const fl = -Geo().slopeZ(map, sp.sectnum, sp.x, sp.y, false) / Z; if (y0 < fl + 64 || !(sp.cstat & 128)) y0 = Math.max(fl, y0 - (sp.cstat & 128 ? h / 2 : 0)); }
+      const key = 'm' + cr + ',' + cg + ',' + cb;
+      let b = out.get(key);
+      if (!b) out.set(key, b = { pic: -1, see: false, pos: [], uv: [], col: [], shade: [] });
+      const q = [[sp.x - rx * w / 2, y0, sp.y - rz * w / 2], [sp.x + rx * w / 2, y0, sp.y + rz * w / 2], [sp.x + rx * w / 2, y0 + h, sp.y + rz * w / 2], [sp.x - rx * w / 2, y0 + h, sp.y - rz * w / 2]];
+      for (const k of [0, 1, 2, 0, 2, 3]) { b.pos.push(q[k][0], q[k][1], q[k][2]); b.uv.push(0, 0); b.col.push(cr, cg, cb); b.shade.push(Math.max(0, sp.shade || 0)); }
     }
     function skyBatches(eye) {
       if (!textured) return [];
@@ -666,7 +713,7 @@ void main() {
       bindBuffers(r, bufs);
       for (const b of list) {
         if (!b.count || (skipCeil && b.ceil)) continue;
-        const t = textured ? tileTexture(r, b.pic) : null;
+        const t = textured && b.pic >= 0 ? tileTexture(r, b.pic) : null;
         if (t) {
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
           gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, r.palTex);
@@ -692,6 +739,7 @@ void main() {
         walker.step(Math.max(-1, Math.min(1, fwd)), Math.max(-1, Math.min(1, side)), run || keys.ShiftLeft || keys.ShiftRight, jumpPressed || keys.Space, dt);
         gameplay();
         if (trig.tick(dtMs)) rebuild = true;
+        if (options.onFrame) options.onFrame(api, dtMs);
         eye = walker.eye();
         const st = walker.st;
         at = [eye[0] + Math.cos(st.ang) * Math.cos(st.pitch) * 100, eye[1] + Math.sin(st.pitch) * 100, eye[2] + Math.sin(st.ang) * Math.cos(st.pitch) * 100];
@@ -706,13 +754,15 @@ void main() {
       if (r) {
         const gl = r.gl;
         gl.viewport(0, 0, cv.width, cv.height);
-        gl.clearColor(0.09, 0.05, 0.06, 1);
+        const cc = (options.clear && options.clear(mode)) || [0.09, 0.05, 0.06];
+        gl.clearColor(cc[0], cc[1], cc[2], 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        gl.disable(gl.CULL_FACE);
+        // a doll's house from outside: only the faces turned towards the camera's side are hidden
+        if (mode !== 'walk' && options.dollhouse) { gl.enable(gl.CULL_FACE); gl.cullFace(options.dollhouse === 'front' ? gl.FRONT : gl.BACK); } else gl.disable(gl.CULL_FACE);
         const proj = perspective(mode === 'walk' ? 1.25 : 0.9, cv.width / Math.max(1, cv.height), mode === 'walk' ? 16 : 64, 600000);
         gl.uniformMatrix4fv(r.u.mvp, false, mul(proj, lookAt(eye, at, [0, 1, 0])));
         gl.uniform3fv(r.u.eye, eye);
-        gl.uniform3fv(r.u.fog, mode === 'walk' ? [0.09, 0.05, 0.06] : [0.12, 0.07, 0.07]);
+        gl.uniform3fv(r.u.fog, options.clear ? cc : mode === 'walk' ? [0.09, 0.05, 0.06] : [0.12, 0.07, 0.07]);
         gl.uniform1f(r.u.fogDist, mode === 'walk' ? 20000 : orbit.dist * 4);
         gl.uniform1f(r.u.vis, mode === 'walk' ? (map.header.visibility || 0) / 327680 : 0);
         if (mode === 'walk') { gl.disable(gl.DEPTH_TEST); drawBatches(skyBatches(eye), r.dyn, true, false); }
@@ -722,9 +772,10 @@ void main() {
       }
       requestAnimationFrame(frame);
     }
+    const api = { setMode, walker, triggers: trig, textured, map, close, hidden, message, overlay, canvas: cv, rebuild() { rebuild = true; }, get mode() { return mode; } };
     setMode(mode);
     requestAnimationFrame(frame);
-    return { setMode, walker, triggers: trig, textured, map, close };
+    return api;
   }
 
   root.View3D = { open, buildMesh, Walker, Triggers, wallSectors, PLAYER };

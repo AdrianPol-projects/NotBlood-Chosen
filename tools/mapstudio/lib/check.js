@@ -295,6 +295,10 @@
       if (s.z > f && !(s.cstat & 32768)) { s.z = Math.round(f); lifted++; }
     });
     if (moved) fixed.push(`${moved} sprites put in the sector they stand in`);
+    // monsters need an x-sprite (the game asserts it)
+    let xs = 0;
+    SP.forEach((s) => { if (s.statnum === 6 && !s.ext) { s.ext = {}; xs++; } });
+    if (xs) fixed.push(`${xs} monsters given the x-sprite the game needs`);
     if (lifted) fixed.push(`${lifted} sprites lifted out of the floor`);
     // x-structures point back at their owner
     let refs = 0;

@@ -967,6 +967,12 @@ async def mapmaker(request):
     return web.FileResponse(STATIC_DIR / "mapmaker.html", headers={"Cache-Control": "no-cache"})
 
 
+async def mapstudio(request):
+    # Map Studio (tools/mapstudio, made into one file by its build.js): maps from descriptions, a 3D walk,
+    # and "Play in the game" hands the map to /play/ on this server. No key needed, it's only a page.
+    return web.FileResponse(STATIC_DIR / "mapstudio.html", headers={"Cache-Control": "no-cache"})
+
+
 async def health(request):
     return web.json_response({"ok": True, "lobbies": len(relay.lobbies), "protocol": PROTOCOL, "public": PUBLIC,
                               "site": SITE})
@@ -1270,6 +1276,7 @@ def make_app():
     app.router.add_get("/dash", dash_ws)
     app.router.add_get("/healthz", health)
     app.router.add_get("/mapmaker", mapmaker)
+    app.router.add_get("/mapstudio", mapstudio)
     app.router.add_static("/static/", STATIC_DIR, show_index=False)
     app.router.add_get("/play", play_redirect)
     app.router.add_get("/play/{path:.*}", play)

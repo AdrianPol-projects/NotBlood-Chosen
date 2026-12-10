@@ -25,7 +25,7 @@
     ['wood_light', 15, 'wood', 'light wood planks (vertical)'], ['wood_panel', 20, 'wood', 'dark wooden wall panels'], ['wood_panel2', 21, 'wood', 'dark wooden wall panels'],
     ['wood_reddish', 34, 'wood', 'dark reddish wood'], ['wood_planks', 67, 'wood', 'wooden planks (horizontal)'], ['wood_braced', 95, 'wood', 'wooden boards with a diagonal brace'],
     ['wood_grid', 105, 'wood', 'wooden panel grid'], ['wood_dark', 170, 'wood', 'dark wooden planks'], ['wood_strips', 177, 'wood', 'dark wood strips'],
-    ['wood_boards', 178, 'wood', 'wooden boards'], ['wood_floor_light', 250, 'wood', 'light wooden floor boards'], ['wood_floor', 256, 'wood', 'wooden planks, a good floor'],
+    ['wood_boards', 178, 'wood', 'wooden boards'], ['wood_floor_light', 250, 'wood', 'light wooden floor boards'], ['wood_floor', 256, 'wood', 'wooden planks with gaps you see through (for masked walls, not floors)'],
     ['bark', 373, 'wood', 'wood grain / bark'], ['roof_shingles', 377, 'wood', 'wooden roof shingles'], ['wood_plain', 390, 'wood', 'plain brown wood'],
     ['wood_brown', 433, 'wood', 'brown wood'], ['crate', 452, 'wood', 'wooden crate side'], ['crate2', 462, 'wood', 'wooden crate side'], ['crate_grey', 456, 'wood', 'grey crate side'],
     ['wood_dark2', 504, 'wood', 'wooden planks, dark'], ['twigs', 514, 'wood', 'twigs / bark'], ['wood_snow', 2474, 'wood', 'wooden planks with snow'],
@@ -114,7 +114,7 @@
   }
   // other words people type
   const ALIASES = {
-    brick: 'brick_red', bricks: 'brick_red', wood: 'wood_planks', planks: 'wood_planks', wooden_floor: 'wood_floor', floorboards: 'wood_floor',
+    brick: 'brick_red', bricks: 'brick_red', wood: 'wood_planks', planks: 'wood_planks', wooden_floor: 'wood_floor_light', floorboards: 'wood_floor_light',
     tiles: 'tiles_grey', tile: 'tiles_grey', metal: 'metal_riveted', steel: 'metal_riveted', iron: 'metal_dark', rock: 'rock_grey', earth: 'dirt',
     mud: 'dirt', ground: 'dirt', snow: 'cobbles_snow', concrete: 'plaster', cement: 'plaster', door: 'door_wood_banded', wooden_door: 'door_wood_banded',
     metal_door: 'door_metal', iron_door: 'door_iron', gate: 'gate_ornate', glass: 'window_gothic', stained_glass_window: 'stained_glass', sky: 'sky_night',
@@ -128,8 +128,8 @@
   //   ledges), trim (window sills, steps), outdoor floor, sky
   const THEMES = {
     castle: { outside: 'stone', wall: 'stone', floor: 'flagstones', ceiling: 'stone_dark', door: 'door_wood_banded', jamb: 'stone_column', lift: 'stone_blocks', trim: 'stone_dark', sky: 'sky_night', ground: 'cobbles' },
-    manor: { outside: 'brick_brown', wall: 'wood_panel', floor: 'wood_floor', ceiling: 'plaster', door: 'door_panelled', jamb: 'wood_dark', lift: 'wood_dark', trim: 'wood_dark', sky: 'sky_night', ground: 'grass' },
-    brick: { outside: 'brick_red', wall: 'brick_red', floor: 'wood_floor', ceiling: 'wood_planks', door: 'door_wood', jamb: 'wood_dark', lift: 'brick_red_dark', trim: 'stone_dark', sky: 'sky_night', ground: 'cobbles' },
+    manor: { outside: 'brick_brown', wall: 'wood_panel', floor: 'wood_floor_light', ceiling: 'plaster', door: 'door_panelled', jamb: 'wood_dark', lift: 'wood_dark', trim: 'wood_dark', sky: 'sky_night', ground: 'grass' },
+    brick: { outside: 'brick_red', wall: 'brick_red', floor: 'wood_planks', ceiling: 'wood_planks', door: 'door_wood', jamb: 'wood_dark', lift: 'brick_red_dark', trim: 'stone_dark', sky: 'sky_night', ground: 'cobbles' },
     church: { outside: 'stone_blocks', wall: 'stone_blocks', floor: 'marble', ceiling: 'stone_dark', door: 'door_carved', jamb: 'stone_column', lift: 'stone_blocks', trim: 'marble_light', sky: 'sky_night', ground: 'flagstones' },
     crypt: { outside: 'cobble_wall', wall: 'cobble_wall', floor: 'flagstones_green', ceiling: 'rock_dark', door: 'door_iron', jamb: 'cobble_strip', lift: 'stone_dark', trim: 'stone_dark', sky: 'sky_night', ground: 'dirt' },
     cave: { outside: 'rock_brown', wall: 'cave', floor: 'dirt', ceiling: 'rock_brown', door: 'door_barn', jamb: 'rock_layered', lift: 'rock_layered', trim: 'rock_brown', sky: 'sky_dusk', ground: 'dirt' },
@@ -164,7 +164,10 @@
     return THEMES[String(name).toLowerCase()] || null;
   }
 
-  const api = { LIST, THEMES, ALIASES, tile, nameOf, search, theme, names: () => LIST.map((e) => e[0]) };
+  // tiles with see-through pixels (colour 255): fine on masked walls, bars and fences; on a floor, a ceiling or a
+  // solid wall the holes show as magenta in the game (measured from the game's ART files, numbers only)
+  const SEETHROUGH = new Set([256, 17, 18, 1098, 1037, 1019, 389, 58, 59, 104, 155, 331, 332, 464, 465, 1044, 1055, 1056, 1064, 1065, 483, 484, 845, 846, 847, 848, 1066, 1069, 2548]);
+  const api = { LIST, THEMES, ALIASES, SEETHROUGH, tile, nameOf, search, theme, names: () => LIST.map((e) => e[0]) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MSTextures = api;
 })(typeof window !== 'undefined' ? window : this);

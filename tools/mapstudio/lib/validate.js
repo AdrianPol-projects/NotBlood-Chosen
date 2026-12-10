@@ -126,6 +126,8 @@
       const moving = sec.ext && (sec.ext.onFloorZ !== sec.ext.offFloorZ || sec.ext.onCeilZ !== sec.ext.offCeilZ);
       if (s.z > f + 16 && !moving) P('error', at, `it is ${Math.round((s.z - f) / 16)} units below the floor`);
       if (s.z < c - 16 && !(sec.ceilingstat & 1) && !moving) P('warning', at, `it is ${Math.round((c - s.z) / 16)} units above the ceiling`);
+      // Blood stops the game (an assertion in actor.cpp) on a monster without an x-sprite
+      if (s.statnum === 6 && !s.ext) P('error', at, `it is a monster (type ${s.type}) without an x-sprite: the game stops when the level starts`, 'msmap fix adds one');
     });
     // x-structures
     const tx = new Map(), rx = new Map();

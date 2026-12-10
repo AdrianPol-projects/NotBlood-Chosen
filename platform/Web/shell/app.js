@@ -169,6 +169,33 @@ $('crashCopy').onclick = function () {
         $('crashLog').parentNode.open = true;
 };
 
+// play/?testmap=1: Map Studio (/mapstudio on the same server) left a map to try in localStorage
+// ("notblood.testmap": {"name": "MYMAP.MAP", "data": base64, "skill": 1-5, "monsters": true}). Play writes it
+// into the game folder and starts it.
+var TESTMAP_KEY = 'notblood.testmap';
+function testMap() {
+    if (!new URLSearchParams(location.search).has('testmap')) return null;
+    try {
+        var t = JSON.parse(storageGet('localStorage', TESTMAP_KEY) || 'null');
+        if (!t || typeof t.data !== 'string') return null;
+        t.name = String(t.name || 'TESTMAP.MAP').toUpperCase().replace(/[^A-Z0-9_\-.]/g, '').slice(0, 12);
+        if (!/\.MAP$/.test(t.name)) t.name = t.name.replace(/\..*$/, '').slice(0, 8) + '.MAP';
+        return t;
+    } catch (e) { return null; }
+}
+function testMapArgs() {
+    var t = testMap();
+    if (!t) return [];
+    var bin = atob(t.data), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    game.FS.writeFile(GAME_DIR + '/' + t.name, bytes);
+    var args = ['-map', t.name, '-quick'];
+    var skill = Math.round(+t.skill);
+    if (skill >= 1 && skill <= 5) args.push('-skill', String(skill));
+    if (t.monsters === false) args.push('-nodudes', '0');
+    return args;
+}
+
 function refresh() {
     $('loading').hidden = true;
     var files = listFiles(GAME_DIR, '', []);
@@ -178,6 +205,8 @@ function refresh() {
     $('needFiles').hidden = ok;
     $('play').disabled = !ok;
     $('filesInfo').textContent = files.length + ' files, ' + (total / 1048576).toFixed(0) + ' MB stored in this browser.';
+    var tm = testMap();
+    if (tm) $('play').textContent = 'Play ' + tm.name + ' (from Map Studio)';
     showInstall();
 }
 
@@ -647,7 +676,7 @@ $('play').onclick = function () {
     game.kbdPump = kbdPump;
     // window.notbloodArgs: command line options, for testing; play/?join=<lobby>: straight into that
     // online lobby (the server's page links lobbies this way)
-    var args = (window.notbloodArgs || []).slice();
+    var args = (window.notbloodArgs || []).slice().concat(testMapArgs());
     var join = (new URLSearchParams(location.search).get('join') || '').replace(/[^A-Za-z0-9 _.\-]/g, '').slice(0, 24);
     var key = pageKey();
     if (key) args.push('-online_key', key);

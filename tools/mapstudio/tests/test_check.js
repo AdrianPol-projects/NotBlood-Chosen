@@ -52,6 +52,20 @@ assert.ok(fixed.length >= 2, 'fix did nothing: ' + fixed.join('; '));
 assert.strictEqual(dmg.walls[red].nextwall, other, 'the wall link was not put back');
 assert.deepStrictEqual(S.V.structure(dmg).filter((p) => p.level === 'error'), [], 'still broken after fix');
 
+// ---- monsters always carry an x-sprite (the game stops without one); a map without them is caught and fixed ----
+{
+  const r = S.C.compile({ mode: 'single', rooms: [{ id: 'a', rect: [0, 0, 4096, 4096], things: [{ thing: 'player start', spot: 'west' }, { thing: 'axe zombie', spot: 'east' }, { thing: 'hell hound', count: 2 }] }] });
+  const dudes = r.map.sprites.filter((q) => q.statnum === 6);
+  assert.strictEqual(dudes.length, 3);
+  assert.ok(dudes.every((q) => q.ext && q.extra > 0), 'every monster has an x-sprite');
+  const back = S.MF.parseMap(S.MF.writeMap(r.map));
+  assert.ok(back.sprites.filter((q) => q.statnum === 6).every((q) => q.ext), 'and keeps it in the file');
+  for (const q of back.sprites) if (q.statnum === 6) { q.ext = null; q.extra = -1; }
+  assert.ok(S.V.structure(back).some((p) => /without an x-sprite/.test(p.message)), 'a monster without one is an error');
+  assert.ok(S.K.fix(back).fixed.some((f) => /x-sprite/.test(f)));
+  assert.ok(!S.V.structure(back).some((p) => /without an x-sprite/.test(p.message)), 'fix() gives it one');
+}
+
 // ---- the command line --------------------------------------------------------------------------
 const { execFileSync } = require('child_process');
 const OUT = process.env.MS_OUT || path.join(require('os').tmpdir(), 'mapstudio-test');
