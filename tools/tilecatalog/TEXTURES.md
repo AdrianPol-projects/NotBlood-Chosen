@@ -174,14 +174,19 @@ It writes `sheets/TEXTURES_1.png ...` (only the textures, number under each pict
 | 2466 | 128x128 | brown organic wall |
 | 2459, 2468, 2469, 2471 | 64-128 | organic walls with bumps / eye |
 
-## Liquids (floors)
+## Liquids, lava, fire (floors and walls)
 | id | size | looks like |
 |---|---|---|
-| 1029-1036 | 64x64 | lava / molten rock (animated) |
-| 530-533 | 128x128 | dark rock with red lava cracks |
+| 528 | 64x64 | bright orange lava |
+| 530-533 | 128x128 | black rock with glowing lava cracks |
+| 1029-1036 | 64x64 | dark red-brown wavy rock (lava-like) |
+| 2342 | 128x128 | wall of fire |
+| 2915-2924 | 64x64 | blue water (animated) |
+| 1037-1039 | 128x32 | blue water edge (see-through top) |
+| 1005 | 64x64 | blue-white water streaks (waterfall or ice) |
+| 1019-1023 | 128x128 | blue whirlpool / portal swirl |
 | 1006, 1130 | 64x64 | blood pool |
-| 2915-2924 | 64x64 | water (animated) |
-| 1100-1104 | 64x64 | murky water or sludge with a stone edge (not sure) |
+| 1100-1104 | 64x64 | murky brown water or sludge with a stone edge (not sure) |
 
 ## Doors (doorPic)
 | id | size | looks like |
