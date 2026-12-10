@@ -124,7 +124,7 @@ What it does:
 | `secret` | `true` | counts as a secret when Caleb walks in |
 | `exit` | `true` or `"secret"` | walking in ends the level |
 | `teleport` | `"room2"` or `{"to": "room2", "spot": "center", "facing": "east"}` | walking in teleports |
-| `ambient` | `"wind"` | a looping sound |
+| `ambient` | `"rain"` or `{"sound": "crickets", "volume": 80, "far": 6000}` | a looping sound you hear in and around the room (see Sounds) |
 | `things` | `[...]` | things in this room (no `"room"` needed) |
 
 ### Doors and other ways between rooms
@@ -148,7 +148,7 @@ between rooms that are apart, straight or with one bend; it ramps if the floors 
 | `open` | `true`: starts open |
 | `close_after` | seconds: closes again by itself |
 | `speed` | seconds to open |
-| `sound` | `stone`, `stone door`, `wood`, `creak`, `metal`, `lift`, `platform`, `hydraulic`, `slide`, `air`, `none` |
+| `sound` | a preset: `stone`, `stone door`, `wood`, `creak`, `metal`, `lift`, `platform`, `hydraulic`, `slide`, `air`, `none`; or words `"creaking door"`; or `{"start": "creak", "stop": "door shut"}`; or four IDs `[starts opening, done opening, starts closing, done closing]` (lifts take the same) |
 | `tex` | the door's picture |
 | window: `sill`, `bars` | the height of the bottom, `true` for bars |
 
@@ -180,6 +180,7 @@ between rooms that are apart, straight or with one bend; it ramps if the floors 
 - `kind`: `switch` (flips on/off each press), `button` (pops back), `once`
 - `look`: `knob, two buttons, lever, lever box, light switch, button, red button, skull portrait, horned plaque, pull chain, dial`
 - `wall`: which wall of the room it hangs on; `height` of its centre above the floor (907, Caleb's eye: the game's "use" is a straight line from the eye, so a much lower or higher switch can't be pressed)
+- `sound`: the click when pressed (`"latch"`, an ID; default 203, a latch)
 - `opens` (also `controls`, `targets`): a short way to write a link; `"action": "toggle"` changes what it does
 - `key`, `locked`
 
@@ -208,6 +209,35 @@ between rooms that are apart, straight or with one bend; it ramps if the floors 
 `explode`, `fire`, `exit`, `secret exit`, `secret`.
 `target`: an id (door, lift room, spawner, trap, monster), or a list of ids.
 `delay`: seconds. `once: true`: only the first time.
+
+## Sounds
+
+Every sound is an ID from Blood's `SOUNDS.RFF`. In a script you can write the ID, its name
+(`"SLABMOVE"`) or words (`"rain"`, `"stone door"`, `"thunder"`): the best match of the right kind is
+used. Look them up with `msmap sounds WORDS --kind KIND` (MCP `list_sounds`):
+
+| kind | for | e.g. |
+|---|---|---|
+| `ambient` | a room's `"ambient"`, an `ambient sound` thing | `rain`, `wind`, `crickets`, `birds`, `drip`, `fire`, `waves` |
+| `moving` / `stop` | doors and lifts (`"sound"`) | `stone`, `creak`, `elevator` / `door shut`, `clank` |
+| `switch` | a switch's `"sound"` | `latch`, `lever` |
+| `effect` | a `sound` thing that plays when a link turns it on | `thunder`, `scream`, `bell`, `explosion` |
+| `voice` | a `player sound` thing: Caleb speaks | words he says, like `"I live again"` |
+
+Sound things:
+
+```json
+{ "things": [
+    { "sound": "thunder", "id": "boom", "room": "yard" },
+    { "thing": "ambient sound", "sound": "crickets", "room": "yard", "spot": "ne", "volume": 70, "near": 1024, "far": 6000 },
+    { "thing": "player sound", "sound": "I live again", "id": "line1" } ],
+  "links": [ { "when": "enter yard", "do": "on", "target": "boom", "once": true } ] }
+```
+
+- A `sound` thing plays once each time a link turns it on; `"every": 5` repeats it every 5 seconds.
+- An ambient sound is loud within `near`, fades out at `far`, `volume` up to 127. Rooms with
+  `"ambient"` get one in the middle, sized to the room. `"off": true` makes it wait for a link.
+- Sounds marked "no audio" in the list are left out of searches; an ID without audio gives a warning.
 
 ## Recipes
 

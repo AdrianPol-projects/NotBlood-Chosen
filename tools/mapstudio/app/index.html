@@ -192,7 +192,7 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
   <p><b>Tools</b>: <kbd>V</kbd> select and move (drag a corner to resize), <kbd>R</kbd> draw a room, <kbd>D</kbd> door between two rooms (click one, then the other), <kbd>T</kbd> place a thing, <kbd>S</kbd> a switch on a wall, <kbd>P</kbd> place a template, <kbd>L</kbd> link: click what triggers, then what it does it to.</p>
   <p><b>View</b>: drag with the right mouse button or two fingers to pan, wheel or pinch to zoom, <kbd>F</kbd> fit. Right-click a place to walk from there. <kbd>Del</kbd> removes the selection, <kbd>Ctrl+Z</kbd> undo, <kbd>Ctrl+D</kbd> copy.</p>
   <p><b>Walk</b>: <kbd>WASD</kbd> move, mouse to look (click first), click or <kbd>Ctrl</kbd> to shoot, <kbd>E</kbd> use, <kbd>Space</kbd> jump, <kbd>Shift</kbd> run, <kbd>M</kbd> monsters on or off, <kbd>Esc</kbd> back.</p>
-  <p><b>Game files</b>: pick <code>TILES000.ART</code>–<code>TILES017.ART</code> and <code>BLOOD.RFF</code> from your Blood folder; they stay in this browser and give real textures in the 3D view, the texture list and the things.</p>
+  <p><b>Game files</b>: pick <code>TILES000.ART</code>–<code>TILES017.ART</code>, <code>BLOOD.RFF</code> and <code>SOUNDS.RFF</code> from your Blood folder; they stay in this browser and give real textures, animations and sounds in the 3D view and the lists.</p>
   <p><b>Agents</b>: the same scripts are built by <code>msmap build</code> and the MCP server; see AGENTS.md.</p>
   <form method="dialog"><button class="primary">OK</button></form>
 </dialog>
@@ -208,10 +208,12 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
 <script src="../lib/geometry.js"></script>
 <script src="../lib/validate.js"></script>
 <script src="../lib/templates.js"></script>
+<script src="../lib/sounds.js"></script>
 <script src="../lib/compile.js"></script>
 <script src="../lib/check.js"></script>
 <script src="../lib/topview.js"></script>
 <script src="examples.js"></script>
+<script src="audio.js"></script>
 <script src="play.js"></script>
 <script src="app.js"></script>
 </body>

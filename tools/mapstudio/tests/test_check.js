@@ -138,3 +138,29 @@ console.log('check ok: examples clean, 4 mistakes found, fix repairs, command li
     console.log(`Blood maps ok: ${maps.length} of Blood's maps check without errors`);
   }
 }
+
+// ---- sounds by words (data/blood_map_sounds.json): the right IDs land in the right fields -------------------
+{
+  const r = S.C.compile({ mode: 'single', rooms: [
+    { id: 'a', rect: [0, 0, 4096, 4096], ambient: 'rain', things: [{ thing: 'player start' }, { sound: 'thunder', id: 'boom' }, { thing: 'player sound', sound: 3009 }] },
+    { id: 'b', size: [2048, 2048], east_of: 'a', gap: 128, ambient: { sound: 'crickets', volume: 300, near: 2000, far: 1000 } }],
+    doors: [{ id: 'd', between: ['a', 'b'], sound: { start: 'creaking door', stop: 'door shut' } }],
+    switches: [{ id: 's', room: 'a', wall: 'north', sound: 'latch' }], links: [{ when: 's', do: 'on', target: 'boom' }] });
+  assert.ok(r.ok, r.report.text());
+  const sp = (t) => r.map.sprites.filter((q) => q.type === t);
+  const amb = sp(710);
+  assert.deepStrictEqual(amb.map((q) => q.ext.data3).sort((x, y) => x - y), [11, 27], 'rain is RAIN2 (27), crickets AMB11 (11)');
+  assert.ok(amb.every((q) => q.ext.state === 1 && q.ext.data1 < q.ext.data2 && q.ext.data4 <= 127 && q.statnum === 12), 'ambience is on, its near is less than its far, volume at most 127');
+  assert.ok(r.report.warnings.some((w) => /ambience reaches/.test(w.message)), 'far before near is reported');
+  assert.strictEqual(sp(708)[0].ext.data2, 254, 'thunder is THUNDER1 (254)');
+  assert.strictEqual(sp(711)[0].ext.data1, 3009);
+  const door = sp(709)[0].ext;
+  assert.ok(S.SND.get(door.data1).category.includes('MOVING') || S.SND.get(door.data1).description.match(/creak/i), 'a creaking start sound');
+  assert.ok(/STOP/.test(S.SND.get(door.data2).category), 'a stop sound');
+  assert.strictEqual(sp(20)[0].ext.data1, 203, 'latch is QLATCH2 (203)');
+  const bad = S.C.compile({ mode: 'single', rooms: [{ id: 'a', rect: [0, 0, 4096, 4096], ambient: 'zzzz', things: [{ thing: 'player start' }, { sound: 154 }] }] });
+  assert.ok(bad.report.errors.some((e) => /no sound matches "zzzz"/.test(e.message)), 'an unknown sound is an error');
+  assert.ok(bad.report.warnings.some((e) => /no audio/.test(e.message)), 'a sound without audio is a warning');
+  assert.ok(/RAIN2/.test(execFileSync('node', [cli, 'sounds', 'rain', '--kind', 'ambient']).toString()));
+  console.log('sounds ok: words become the right sound IDs in ambience, doors, switches and sound things');
+}

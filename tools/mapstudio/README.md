@@ -27,6 +27,10 @@ app, on the command line and through an MCP server.
   Channels, relays and combination switches are worked out for you.
 - **About 400 textures by name** (`brick_red`, `grass`, `metal_door`…).
 - **Every Blood thing by name** (`tommy gun`, `axe zombie`, `skull key`, `pine tree`…).
+- **588 map sounds by words:** `"ambient": "rain"`, a door that creaks and then shuts, a switch's
+  click, thunder when you walk in, a line Caleb says.
+  - Each sound has a plain description, from the sound reference in `data/blood_map_sounds.json`.
+  - All 588 IDs and names match `SOUNDS.RFF`.
 - **29 templates** you can place, turn and combine, with your own rooms inside them:
   - buildings: house, tower, manor, chapel, crypt, warehouse;
   - outdoors: courtyard, garden, hedge maze, graveyard, arena, pool;
@@ -67,7 +71,8 @@ What it does:
   - *Problems:* click one to go there;
   - *Script:* the whole map as text;
   - *Add:* templates and things;
-  - *Textures:* names and pictures; every tile of the ART files; every animation (SEQ and QAV), playable.
+  - *Textures:* names and pictures; every tile of the ART files; every animation (SEQ and QAV), playable;
+    every map sound with its description, playable with `SOUNDS.RFF`.
 - **Walk (`▶ Walk`):** a small game.
   - WASD to move; click to look with the mouse; click or Ctrl to shoot.
   - Doors, switches, lifts, keys, secrets and links work as wired, including combination switches,
@@ -76,7 +81,8 @@ What it does:
   - With your Blood files loaded:
     - real textures and sky;
     - monsters play their walk and death animations, facing the right way;
-    - the shotgun is in Caleb's hands.
+    - the shotgun is in Caleb's hands;
+    - with `SOUNDS.RFF` too, you hear the ambience, doors and lifts, switches, sound triggers and the shotgun.
   - **Editing in 3D:** look at the floor, the ceiling or a wall of the room you stand in.
     - `PgUp`/`PgDn` raise or lower it;
     - `[` and `]` change its texture;
@@ -93,7 +99,7 @@ What it does:
   - repair.
 
   Changes made here don't go back into the script. `Open` with a `.MAP` file goes straight to it.
-- **Game files:** pick `TILES000.ART`–`TILES017.ART` and `BLOOD.RFF` from your Blood folder. They stay
+- **Game files:** pick `TILES000.ART`–`TILES017.ART`, `BLOOD.RFF` and `SOUNDS.RFF` from your Blood folder. They stay
   in your browser and are never uploaded.
 
 ## For agents: command line and MCP
@@ -106,6 +112,7 @@ node bin/msmap.js fix SOME.MAP                     # repair links, sprite sector
 node bin/msmap.js templates tower                  # what a template does, its options and parts
 node bin/msmap.js textures red brick               # find textures
 node bin/msmap.js things shotgun                   # find things
+node bin/msmap.js sounds rain --kind ambient       # find sounds (ambient, moving, stop, switch, effect, voice)
 node bin/msmap.js guide                            # the whole guide
 ```
 
@@ -117,7 +124,7 @@ tests.
 - `guide`;
 - `build_map`, `check_map`, `fix_map`;
 - `list_templates`, `describe_template`;
-- `list_textures`, `list_things`, `list_themes`;
+- `list_textures`, `list_things`, `list_sounds`, `list_themes`;
 - `example`;
 - `render_topview`.
 
@@ -164,10 +171,11 @@ It needs Xvfb, ImageMagick, xdotool, a `notblood` built with `make blood`, and y
 | `lib/geometry.js` | rooms painted on a plane → sectors and walls |
 | `lib/blood.js` | things, keys, sounds, Caleb's measurements |
 | `lib/textures.js` `lib/tileinfo.js` | texture names and themes, tile sizes (numbers only) |
+| `lib/sounds.js` | the map sounds, searchable (made by `tools/mksounds.js` from `data/blood_map_sounds.json`) |
 | `lib/topview.js` | the picture from above |
 | `lib/studio.js` | what the command line and MCP server share |
 | `bin/msmap.js` `bin/msmap-mcp.js` | command line, MCP server |
-| `app/` | the app: `app.js` editor, `play.js` the walk as a game, `examples.js` (made by `build.js`) |
+| `app/` | the app: `app.js` editor, `play.js` the walk as a game, `audio.js` Blood's sounds, `examples.js` (made by `build.js`) |
 | `build.js` | `dist/MapStudio.html` and the server's copy |
 | `tests/` | `npm test` |
 
@@ -176,7 +184,7 @@ The app also uses the map maker's files in `../mapeditor`:
 - `mapfile.js`: reads and writes `.MAP`;
 - `mapgeo.js`: geometry, join, split, align;
 - `view3d.js`: the 3D view and Blood's triggers;
-- `gamefiles.js`: ART, RFF, SEQ and QAV;
+- `gamefiles.js`: ART, RFF, SEQ, QAV and the sounds in `SOUNDS.RFF`;
 - `fulleditor.js`: the raw editor.
 
 Nothing of Blood is included: textures, sounds and animations come from your own game files.

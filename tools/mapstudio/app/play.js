@@ -167,7 +167,9 @@
         return false;
       },
       onFrame: (a, dt) => frame(a, dt),
-      onClose: opts.onClose,
+      onState: (o, state) => stateSound(o, state),
+      onMove: (sector, phase, to) => sectorSound(sector, phase, to),
+      onClose: (st) => { stopSounds(); if (opts.onClose) opts.onClose(st); },
     });
     // the game's own bits on top of the view
     const top = overlay.querySelector('.v3d-top');
@@ -225,6 +227,7 @@
     function fire() {
       if (api.mode !== 'walk' || game.dead || game.fireCool > 0) return;
       game.fireCool = 450;
+      playAt(412, null, null, false);
       if (animated() && GF().qav(QAV_FIRE)) { firing = performance.now(); game.fireCool = Math.max(450, GF().qav(QAV_FIRE).duration / TICKS * 1000); }
       else { flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60); }
       if (!monsters) return;
@@ -253,7 +256,65 @@
       best.hp -= bd < 1500 ? 60 : bd < 4000 ? 40 : 25;
       if (best.hp <= 0) { kill(best); api.message(best.sp.ext && best.sp.ext.txID ? 'Killed (and that set something off)' : 'Killed'); }
     }
+    // ---- sounds (with SOUNDS.RFF loaded): ambience as asound.cpp mixes it, door and lift sounds as
+    // triggers.cpp plays them (start opening data1, done data2, start closing data3, done data4), sound
+    // generators (data2), player sounds (data1), switch clicks (data1 on, data2 off), the shotgun (412)
+    const AU = () => root.MSAudio;
+    const sounding = () => !!(AU() && AU().ready());
+    const playing = new Set();
+    function stopSounds() { for (const h of playing) h.stop(); playing.clear(); for (const c of ambient.values()) if (c.h) c.h.stop(); ambient.clear(); }
+    function hear(x, y) {
+      const st = W.st, d = Math.hypot(x - st.x, y - st.y);
+      const a = Math.atan2(y - st.y, x - st.x) - st.ang;
+      return { vol: Math.max(0, Math.min(1, 1 - d / 12000)), pan: Math.sin(a) * 0.8 };
+    }
+    function playAt(id, x, y, loop, key) {
+      if (!id || !sounding()) return null;
+      const h0 = key && keyed.get(key);
+      if (h0) { h0.stop(); playing.delete(h0); }
+      const e = x == null ? { vol: 1, pan: 0 } : hear(x, y);
+      const h = AU().play(id, { volume: e.vol, pan: e.pan, loop });
+      if (h) { playing.add(h); h.x = x; h.y = y; if (key) keyed.set(key, h); }
+      return h;
+    }
+    const keyed = new Map();
+    const soundSprite = (sector) => map.sprites.find((q) => q.type === 709 && q.sectnum === sector && q.ext);
+    function sectorSound(sector, phase, to) {
+      const sp = soundSprite(sector);
+      if (!sp) return;
+      const x = sp.ext, id = phase === 'start' ? (to ? x.data1 : x.data3) : (to ? x.data2 : x.data4);
+      // the stop sound takes the moving one's place (same channel in the game); a moving sound loops
+      if (phase === 'end') { const h = keyed.get('sec' + sector); if (h) { h.stop(); playing.delete(h); keyed.delete('sec' + sector); } }
+      if (id) playAt(id, sp.x, sp.y, phase === 'start', phase === 'start' ? 'sec' + sector : null);
+    }
+    function stateSound(o, state) {
+      if (o.kind !== 'sprite') return;
+      const sp = map.sprites[o.i], x = sp.ext || {};
+      if (sp.type === 708 && state) playAt(x.data2, sp.x, sp.y, false);
+      else if (sp.type === 711 && state) playAt(x.data1, null, null, false);
+      else if ((sp.type === 20 || sp.type === 21) && !(sp.cstat & 32768)) playAt(state ? x.data1 : x.data2, sp.x, sp.y, false);
+    }
+    const ambient = new Map(); // sound id -> { h }
+    function updateSounds() {
+      if (!sounding()) return;
+      const st = W.st, z = st.z + V3().PLAYER.eye;
+      // ambience: each sprite adds data4 (of 127) at data1 or nearer, fading to 0 at data2; one channel a sound
+      const sum = new Map();
+      for (const sp of map.sprites) {
+        if (sp.type !== 710 || !sp.ext || !sp.ext.state || !(sp.ext.data1 < sp.ext.data2)) continue;
+        const x = sp.ext, d = Math.hypot(sp.x - st.x, sp.y - st.y, (-sp.z / Z - z) / 4);
+        const vs = Math.min(127, x.data4 || 0) / 127, t = Math.max(0, Math.min(vs, vs * (x.data2 - d) / (x.data2 - x.data1)));
+        sum.set(x.data3, (sum.get(x.data3) || 0) + t);
+      }
+      for (const [id, v] of sum) {
+        let c = ambient.get(id);
+        if (!c) { c = { h: AU().play(id, { volume: 0, loop: 'whole' }) }; ambient.set(id, c); }
+        if (c.h) c.h.set(Math.min(1, v) * 0.8, 0);
+      }
+      for (const h of playing) { if (h.done) playing.delete(h); else if (h.x != null) { const e = hear(h.x, h.y); h.set(e.vol, e.pan); } }
+    }
     function frame(a, dt) {
+      updateSounds();
       game.fireCool = Math.max(0, game.fireCool - dt);
       const st = W.st;
       // health pickups heal (the view hides picked-up things)
@@ -314,7 +375,7 @@
     }
     const now = () => performance.now();
     root.Play.current = api; // for tests and pages driving it
-    return Object.assign(api, { setMonsters, game, dudes });
+    return Object.assign(api, { setMonsters, game, dudes, sounds: () => ({ ambient: [...ambient.keys()], playing: [...playing].filter((h) => !h.done).length, keyed: [...keyed.keys()] }) });
   }
 
   root.Play = { open, marker, DUDES, tunePlayer };

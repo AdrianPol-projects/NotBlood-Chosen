@@ -76,6 +76,9 @@ function checkFile(file, opts) {
 
 // lists
 function textures(q) { return q ? T.search(q) : T.LIST.map(([name, tile, cat, desc]) => ({ name, tile, cat, desc })); }
+const SND = require('./sounds.js');
+// sounds by words, optionally of one kind: ambient, moving, stop, switch, effect, voice
+function sounds(q, kind) { return SND.search(q, kind); }
 function things(q) {
   const all = B.THINGS.map((t) => ({ name: t.name, also: t.names.slice(1), type: t.type, group: t.group, tile: t.tile }));
   if (!q) return all;
@@ -111,4 +114,4 @@ const EXAMPLES = path.join(__dirname, '..', 'examples');
 function examples() { return fs.readdirSync(EXAMPLES).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, '')); }
 function example(name) { return fs.readFileSync(path.join(EXAMPLES, name + '.json'), 'utf8'); }
 
-module.exports = { parseScript, build, reportText, asJson, readMapFile, checkFile, textures, things, templates, templateText, templateParts, guide, examples, example, C, K, V, TV, T, B, TP, MF };
+module.exports = { parseScript, build, reportText, asJson, readMapFile, checkFile, textures, things, templates, sounds, SND, templateText, templateParts, guide, examples, example, C, K, V, TV, T, B, TP, MF };

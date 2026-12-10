@@ -1596,6 +1596,7 @@ small { color: var(--dim); }
   let shades = null;       // Uint8Array(64 * 256): shade -> palette index -> palette index
   let listeners = [];
   const seqs = new Map(), qavs = new Map(); // id -> raw bytes of Blood's animation files (from BLOOD.RFF)
+  const sfxs = new Map(), raws = new Map(); // SOUNDS.RFF: sound id -> { format, loopStart, relVol, raw }, sample name -> 8-bit samples
 
   function u16(dv, o) { return dv.getUint16(o, true); }
 
@@ -1664,6 +1665,46 @@ small { color: var(--dim); }
     return { pal, plu: found.plu && found.plu.length >= 64 * 256 ? found.plu.slice(0, 64 * 256) : null, seq: anims.SEQ, qav: anims.QAV };
   }
 
+  // SOUNDS.RFF: every sound definition (SFX, sound.h: relVol, pitch, pitchRange, format, loopStart, rawName) and
+  // the 8-bit unsigned samples (RAW) they name
+  async function readSounds(file) {
+    const head = new DataView(await file.slice(0, 32).arrayBuffer());
+    if (head.byteLength < 32 || head.getUint32(0, true) !== 0x1a464652) throw new Error('not an RFF file');
+    const version = u16(head, 4), offset = head.getUint32(8, true), count = head.getUint32(12, true);
+    if (count > 100000 || offset + count * 48 > file.size) throw new Error('damaged RFF file');
+    const dict = new Uint8Array(await file.slice(offset, offset + count * 48).arrayBuffer());
+    if ((version & 0xff00) === 0x300) rffCrypt(dict, (offset + (version & 0xff) * offset) & 0xffff);
+    const dv = new DataView(dict.buffer);
+    const str = (o, n) => { let t = ''; for (let i = 0; i < n && dict[o + i]; i++) t += String.fromCharCode(dict[o + i]); return t.toUpperCase(); };
+    const entries = { SFX: new Map(), RAW: new Map() };
+    for (let i = 0; i < count; i++) {
+      const e = i * 48, type = str(e + 33, 3);
+      if (type !== 'SFX' && type !== 'RAW') continue;
+      const at = dv.getUint32(e + 16, true), size = dv.getUint32(e + 20, true), flags = dict[e + 32];
+      if (at + size > file.size) continue;
+      if (type === 'SFX') entries.SFX.set(dv.getInt32(e + 44, true), { at, size, flags });
+      else entries.RAW.set(str(e + 36, 8), { at, size, flags });
+    }
+    const read = async (en) => { const b = new Uint8Array(await file.slice(en.at, en.at + en.size).arrayBuffer()); if (en.flags & 16) rffCrypt(b.subarray(0, Math.min(256, b.length)), 0); return b; };
+    const sfx = new Map(), raw = new Map();
+    for (const [id, en] of entries.SFX) {
+      if (en.size < 21) continue; // the name is often shorter than its 9 bytes
+      const b = await read(en), d = new DataView(b.buffer);
+      let name = ''; for (let i = 20; i < Math.min(29, b.length) && b[i]; i++) name += String.fromCharCode(b[i]);
+      name = name.toUpperCase();
+      sfx.set(id, { relVol: d.getInt32(0, true), pitch: d.getInt32(4, true), format: d.getInt32(12, true), loopStart: d.getInt32(16, true), raw: name });
+      if (!raw.has(name) && entries.RAW.has(name) && entries.RAW.get(name).size > 0) raw.set(name, await read(entries.RAW.get(name)));
+    }
+    return { sfx, raw };
+  }
+  // a sound ready to play: 8-bit unsigned samples at the rate its format says (sound.cpp soundRates)
+  function sound(id) {
+    const d = sfxs.get(+id);
+    if (!d || !raws.has(d.raw)) return null;
+    const rate = d.format >= 9 && d.format < 13 ? 44100 : d.format >= 5 && d.format < 13 ? 22050 : 11025;
+    return { id: +id, name: d.raw, rate, samples: raws.get(d.raw), loopStart: d.loopStart, relVol: d.relVol };
+  }
+
   // ---- keeping them in the browser -----------------------------------------------------------------
   function db() {
     return new Promise((resolve, reject) => {
@@ -1691,7 +1732,8 @@ small { color: var(--dim); }
   async function load(fileList) {
     const files = [...fileList];
     const arts = files.filter((f) => /\.art$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
-    const rff = files.find((f) => /^blood\.rff$/i.test(f.name)) || files.find((f) => /\.rff$/i.test(f.name));
+    const rff = files.find((f) => /^blood\.rff$/i.test(f.name)) || files.find((f) => /\.rff$/i.test(f.name) && !/^sounds\.rff$/i.test(f.name));
+    const srff = files.find((f) => /^sounds\.rff$/i.test(f.name));
     const report = { tiles: 0, palette: false, problems: [] };
     const saved = { arts: [], pal: null, plu: null };
     for (const f of arts) {
@@ -1712,6 +1754,15 @@ small { color: var(--dim); }
         report.seqs = r.seq.size; report.qavs = r.qav.size;
       } catch (e) { report.problems.push(rff.name + ': ' + e.message); }
     }
+    if (srff) {
+      try {
+        const r = await readSounds(srff);
+        for (const [k, v] of r.sfx) sfxs.set(k, v);
+        for (const [k, v] of r.raw) raws.set(k, v);
+        report.sounds = r.sfx.size;
+        await dbPut('sounds', { sfx: [...r.sfx], raw: [...r.raw] });
+      } catch (e) { report.problems.push(srff.name + ': ' + e.message); }
+    }
     // keep what we have together with what was kept before
     try {
       const old = (await dbGet('game')) || { arts: [] };
@@ -1731,13 +1782,15 @@ small { color: var(--dim); }
       if (g.pal) { palette = new Uint8Array(g.pal); shades = g.plu ? new Uint8Array(g.plu) : null; }
       for (const [k, v] of g.seq || []) seqs.set(k, new Uint8Array(v));
       for (const [k, v] of g.qav || []) qavs.set(k, new Uint8Array(v));
+      try { const sd = await dbGet('sounds'); if (sd) { for (const [k, v] of sd.sfx || []) sfxs.set(k, v); for (const [k, v] of sd.raw || []) raws.set(k, new Uint8Array(v)); } } catch (e) { /* no sounds kept */ }
       changed();
       return true;
     } catch (e) { return false; }
   }
 
   async function forget() {
-    tiles.clear(); palette = null; shades = null; seqs.clear(); qavs.clear();
+    tiles.clear(); palette = null; shades = null; seqs.clear(); qavs.clear(); sfxs.clear(); raws.clear();
+    try { await dbPut('sounds', null); } catch (e) {}
     try { await dbPut('game', null); } catch (e) {}
     changed();
   }
@@ -1804,7 +1857,9 @@ small { color: var(--dim); }
   }
 
   root.GameFiles = {
-    load, restore, forget, addArt, readRff, tileImage, seq, qav,
+    load, restore, forget, addArt, readRff, readSounds, tileImage, seq, qav, sound,
+    hasSounds: () => sfxs.size > 0,
+    addSounds(r) { for (const [k, v] of r.sfx) sfxs.set(k, v); for (const [k, v] of r.raw) raws.set(k, v); },
     seqIds: () => [...seqs.keys()].sort((a, b) => a - b), qavIds: () => [...qavs.keys()].sort((a, b) => a - b),
     addAnim(type, id, bytes) { (type === 'QAV' ? qavs : seqs).set(id, bytes); (type === 'QAV' ? qavCache : seqCache).delete(id); },
     tile: (n) => tiles.get(n) || null,
@@ -2236,6 +2291,7 @@ void main() {
       const x = ext(o);
       if (x.state === state) return;
       x.state = state;
+      if (events.state) events.state(o, state);
       if (o.kind === 'sector') {
         if (state && x.reTriggerA && x.waitTimeA) timers.push({ at: now + x.waitTimeA * 100, o, cmd: 0 });
         if (!state && x.reTriggerB && x.waitTimeB) timers.push({ at: now + x.waitTimeB * 100, o, cmd: 1 });
@@ -2272,6 +2328,7 @@ void main() {
           if (cur === want && !movers.has(o.i)) return;
           const dur = Math.max(1, (want ? x.busyTimeA : x.busyTimeB) * 100);
           movers.set(o.i, { from: cur, to: want, t: 0, dur: dur * Math.abs(want - cur) || 1 });
+          if (events.move) events.move(o.i, 'start', want);
           return;
         }
         if (sec.type >= 611 && sec.type <= 617 && !x._told) { x._told = 1; say('(This sliding/rotating sector isn\'t moved in the walkthrough)'); }
@@ -2328,7 +2385,7 @@ void main() {
           const k = m.from + (m.to - m.from) * (m.t / m.dur);
           setBusy(s, k);
           moved = true;
-          if (m.t >= m.dur) { movers.delete(s); setState({ kind: 'sector', i: s }, m.to); }
+          if (m.t >= m.dur) { movers.delete(s); if (events.move) events.move(s, 'end', m.to); setState({ kind: 'sector', i: s }, m.to); }
         }
         return moved;
       },
@@ -2360,7 +2417,7 @@ void main() {
     if (r) uploadInto(r, r.level, flatten(mesh.batches));
     const walker = Walker(map, options);
     function message(t) { msgEl.textContent = t; msgEl.classList.add('show'); clearTimeout(message.t); message.t = setTimeout(() => msgEl.classList.remove('show'), 2500); }
-    const trig = Triggers(map, { say: message });
+    const trig = Triggers(map, { say: message, state: options.onState, move: options.onMove });
     let started = false;
     // the overview's camera
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity, top = -Infinity, bottom = Infinity;

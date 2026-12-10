@@ -26,6 +26,8 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { query: str('words, like "stone wall" (empty lists all, about 400)') } } },
   { name: 'list_things', description: 'Find things to place: weapons, ammo, keys, health, armor, power-ups, monsters, traps, decorations, lights, starts.',
     inputSchema: { type: 'object', properties: { query: str('words, like "shotgun", "monster", "tree" (optional)') } } },
+  { name: 'list_sounds', description: 'Find Blood sounds by words ("rain", "stone door", "thunder", "creaking door") for a room\'s "ambient", a door\'s or lift\'s "sound", a switch\'s "sound", or a sound thing. Gives the ID and name to use (words work in scripts too).',
+    inputSchema: { type: 'object', properties: { query: str('words, a name or an ID'), kind: str('ambient, moving, stop, switch, effect or voice (optional)') } } },
   { name: 'list_themes', description: 'The themes (castle, manor, brick, church, crypt, cave, industrial, hell, garden, snow, warehouse, tomb) and the textures they use.', inputSchema: { type: 'object', properties: {} } },
   { name: 'example', description: 'A whole example map script to start from. Without a name, lists the examples.',
     inputSchema: { type: 'object', properties: { name: str('example name, like "estate" (optional)') } } },
@@ -67,6 +69,7 @@ const CALLS = {
   list_textures: (a) => json(S.textures(a.query).map((t) => ({ name: t.name, tile: t.tile, kind: t.cat, looks: t.desc }))),
   list_things: (a) => json(S.things(a.query)),
   list_themes: () => json(S.T.THEMES),
+  list_sounds: (a) => json(S.sounds(a.query, a.kind).slice(0, 60)),
   example: (a) => (a.name ? text(S.example(a.name)) : json(S.examples())),
   render_topview(a) {
     let map, labels;

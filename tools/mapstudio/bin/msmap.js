@@ -18,6 +18,8 @@ const HELP = `msmap: Blood maps from a JSON map script (see AGENTS.md)
   msmap templates [WORDS]            list templates, or show one: msmap templates tower
   msmap textures [WORDS]             find textures by name or look: msmap textures red brick
   msmap things [WORDS]               find things you can place: msmap things shotgun
+  msmap sounds [WORDS] [--kind K]    find sounds: msmap sounds rain --kind ambient
+        kinds: ambient (room ambience), moving / stop (doors, lifts), switch, effect, voice
   msmap themes                       the themes and what they use
   msmap guide                        the full guide for writing map scripts
   msmap shoot MAP --game DIR [--at x,y,angle] [--do "wait 500; shot view"] [--out DIR]
@@ -100,6 +102,13 @@ async function main() {
       if (o.json) { console.log(JSON.stringify(list, null, 1)); break; }
       if (!list.length) console.log('nothing found; try fewer words (stone, brick, wood, floor, earth, grass, metal, flesh, liquid, door, window, decoration, sky)');
       for (const t of list) console.log(`  ${t.name.padEnd(22)} ${String(t.tile).padStart(5)}  ${t.cat.padEnd(10)} ${t.desc}`);
+      break;
+    }
+    case 'sounds': {
+      const list = S.sounds(o._.join(' '), o.kind);
+      if (o.json) { console.log(JSON.stringify(list, null, 1)); break; }
+      if (!list.length) console.log('nothing found; try fewer words, or another --kind');
+      for (const t of list.slice(0, o._.length ? 60 : 1000)) console.log(`  ${String(t.id).padStart(5)}  ${t.name.padEnd(9)} ${t.loops ? 'loops ' : '      '}${t.description}${t.transcript ? ' "' + t.transcript + '"' : ''}  [${t.category}]`);
       break;
     }
     case 'things': {

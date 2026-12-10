@@ -415,6 +415,7 @@ void main() {
       const x = ext(o);
       if (x.state === state) return;
       x.state = state;
+      if (events.state) events.state(o, state);
       if (o.kind === 'sector') {
         if (state && x.reTriggerA && x.waitTimeA) timers.push({ at: now + x.waitTimeA * 100, o, cmd: 0 });
         if (!state && x.reTriggerB && x.waitTimeB) timers.push({ at: now + x.waitTimeB * 100, o, cmd: 1 });
@@ -451,6 +452,7 @@ void main() {
           if (cur === want && !movers.has(o.i)) return;
           const dur = Math.max(1, (want ? x.busyTimeA : x.busyTimeB) * 100);
           movers.set(o.i, { from: cur, to: want, t: 0, dur: dur * Math.abs(want - cur) || 1 });
+          if (events.move) events.move(o.i, 'start', want);
           return;
         }
         if (sec.type >= 611 && sec.type <= 617 && !x._told) { x._told = 1; say('(This sliding/rotating sector isn\'t moved in the walkthrough)'); }
@@ -507,7 +509,7 @@ void main() {
           const k = m.from + (m.to - m.from) * (m.t / m.dur);
           setBusy(s, k);
           moved = true;
-          if (m.t >= m.dur) { movers.delete(s); setState({ kind: 'sector', i: s }, m.to); }
+          if (m.t >= m.dur) { movers.delete(s); if (events.move) events.move(s, 'end', m.to); setState({ kind: 'sector', i: s }, m.to); }
         }
         return moved;
       },
@@ -539,7 +541,7 @@ void main() {
     if (r) uploadInto(r, r.level, flatten(mesh.batches));
     const walker = Walker(map, options);
     function message(t) { msgEl.textContent = t; msgEl.classList.add('show'); clearTimeout(message.t); message.t = setTimeout(() => msgEl.classList.remove('show'), 2500); }
-    const trig = Triggers(map, { say: message });
+    const trig = Triggers(map, { say: message, state: options.onState, move: options.onMove });
     let started = false;
     // the overview's camera
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity, top = -Infinity, bottom = Infinity;

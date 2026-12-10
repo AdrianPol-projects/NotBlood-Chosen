@@ -56,6 +56,23 @@ const expect = (c, what) => { if (!c) { failed++; console.log('FAIL: ' + what); 
     expect(w.frames[0].tiles.length === 1 && w.frames[0].tiles[0].picnum === 2629 && w.frames[0].tiles[0].y === -15 && w.frames[0].tiles[0].shade === -4, 'QAV tiles');
     expect(G.seqIds().includes(4360) && G.qavIds().includes(52), 'listed');
   }
+  // SOUNDS.RFF: a short sound definition (the sample name not padded) and its samples, in an unencrypted RFF
+  {
+    const sfx = new Uint8Array(20 + 5), sv = new DataView(sfx.buffer);
+    sv.setInt32(0, 80, true); sv.setInt32(12, 5, true); sv.setInt32(16, 2, true); sfx.set([0x52, 0x41, 0x49, 0x4e, 0], 20); // "RAIN", format 5 (22050 Hz), loop at 2
+    const raw = new Uint8Array([128, 255, 0, 128, 64]);
+    const dictAt = 32 + sfx.length + raw.length, dict2 = new Uint8Array(2 * 48), dv2 = new DataView(dict2.buffer);
+    const entry = (k, at, size, type, name, id) => { const e = k * 48; dv2.setUint32(e + 16, at, true); dv2.setUint32(e + 20, size, true); for (let i = 0; i < 3; i++) dict2[e + 33 + i] = type.charCodeAt(i); for (let i = 0; i < name.length; i++) dict2[e + 36 + i] = name.charCodeAt(i); dv2.setInt32(e + 44, id, true); };
+    entry(0, 32, sfx.length, 'SFX', 'RAIN2', 27); entry(1, 32 + sfx.length, raw.length, 'RAW', 'RAIN', 0);
+    const head2 = new Uint8Array(32), hv = new DataView(head2.buffer);
+    hv.setUint32(0, 0x1a464652, true); hv.setUint16(4, 0x200, true); hv.setUint32(8, dictAt, true); hv.setUint32(12, 2, true);
+    const r = await G.readSounds(new File([head2, sfx, raw, dict2], 'SOUNDS.RFF'));
+    G.addSounds(r);
+    const snd = G.sound(27);
+    expect(snd && snd.name === 'RAIN' && snd.rate === 22050 && snd.loopStart === 2 && snd.relVol === 80, 'sound definition read');
+    expect(snd && snd.samples.length === 5 && snd.samples[1] === 255, 'its samples');
+    expect(G.hasSounds() && G.sound(28) === null, 'only the sounds that are there');
+  }
   console.log(failed ? failed + ' file checks failed' : 'game file checks passed');
   process.exit(failed ? 1 : 0);
 })();

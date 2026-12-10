@@ -16,6 +16,7 @@
   const T = NODE ? require('./textures.js') : root.MSTextures;
   const TI = NODE ? require('./tileinfo.js') : root.MSTileInfo;
   const tpl = () => (NODE ? require('./templates.js') : root.MSTemplates);
+  const SND = NODE ? require('./sounds.js') : root.MSSounds;
 
   const Z = 16;
   const VERSION = '1.0';
@@ -81,6 +82,33 @@
         this.warn(at, `the texture ${JSON.stringify(v)} (tile ${t}) has see-through holes; on ${what} they show as magenta in the game`, 'pick a solid one (msmap textures ...); see-through ones are for bars, fences and windows');
       }
       return t;
+    }
+    // a sound: an ID, a name from the sound list ("SLABMOVE"), or words ("rain", "stone door") picked among
+    // sounds of that kind (ambient, moving, stop, switch, effect, voice); 0 for none
+    sound(v, at, what, kind) {
+      if (v === undefined || v === null || v === '' || v === false || lower(v) === 'none') return 0;
+      let r = SND.pick(v, kind);
+      if (r.id === null && kind) r = SND.pick(v, kind === 'voice' ? null : 'effect');
+      if (r.id === null) r = SND.pick(v, null);
+      if (r.id === null) { this.err(at, `no sound matches ${JSON.stringify(v)} for ${what}`, (r.suggestions && r.suggestions.length ? 'like ' + r.suggestions.map((q) => `"${q.name}" (${q.description})`).join(', ') + '; ' : '') + 'msmap sounds WORDS finds them'); return 0; }
+      if (r.warning) this.warn(at, `${what}: ${r.warning}`, 'pick another (msmap sounds)');
+      else if (!r.sound && r.id > 0) this.note(at, `${what}: sound ${r.id} is not in the sound list (a weapon, monster or footstep sound?)`);
+      return r.id;
+    }
+    // an ambient sound sprite (asound.cpp ambProcess): data3 the sound, full volume (data4, at most 127) within
+    // data1 of it, fading to nothing at data2 (data1 must be less than data2 or the game ignores it); it only
+    // plays while on, so it starts on unless "off": true (then a link turns it on)
+    ambientExt(sound, o, at, room) {
+      const id = this.sound(sound, at, 'the ambience', 'ambient');
+      if (!id) return {};
+      const b = room && room.box ? room.box : null;
+      const span = b ? Math.hypot(b[2] - b[0], b[3] - b[1]) / 2 : 4096;
+      const near = Math.round(this.num(o.near, at, 'near', Math.min(1024, span / 2)));
+      let far = Math.round(this.num(o.far !== undefined ? o.far : o.radius, at, 'far', Math.max(span + 1024, 3072)));
+      if (far <= near) { this.warn(at, `the ambience reaches ${far} but is full volume up to ${near}; the game ignores that, so it was made ${near + 1024}`); far = near + 1024; }
+      const ext = { data1: near, data2: far, data3: id, data4: clamp(Math.round(this.num(o.volume, at, 'volume', 100)), 1, 127) };
+      if (!o.off) ext.state = 1;
+      return ext;
     }
     register(obj, id, at) {
       if (id === undefined || id === null || id === '') return;
@@ -1012,11 +1040,17 @@
             if (m.floorTo != null && m.floorTo < o.floor) Object.assign(e, { offFloorZ: down, onFloorZ: up });
           }
           // the sound of it moving
+          // a preset ("stone door"), four sounds [starts opening, done opening, starts closing, done closing]
+          // (triggers.cpp SectorStartSound/SectorEndSound), {"start": ..., "stop": ...}, or words for the moving sound
           const snd = m.sound;
-          if (snd && snd !== 'none') {
-            const preset = Array.isArray(snd) ? snd : B.SOUNDS[lower(snd)];
-            if (!preset) this.err(o.at, `unknown sound "${snd}"`, 'sounds: ' + Object.keys(B.SOUNDS).join(', ') + ', or four sound numbers [start, stop, start back, stop back]');
-            else this.addSprite({ type: 709, stat: 0, cstat: 32896, tile: 2520, sector: i, x: this.sectorCenter(i), z: sec.floorz, ext: { data1: preset[0], data2: preset[1], data3: preset[2], data4: preset[3] } });
+          if (snd && snd !== 'none' && !m._sounded) {
+            let four = null;
+            if (Array.isArray(snd)) four = [0, 1, 2, 3].map((k) => this.sound(snd[k], o.at, 'the moving sound', k % 2 ? 'stop' : 'moving'));
+            else if (typeof snd === 'object') { const a = this.sound(snd.start || snd.open || snd.moving, o.at, 'the moving sound', 'moving'), b = this.sound(snd.stop || snd.end, o.at, 'the stopping sound', 'stop'); four = [a, b, this.sound(snd.close || snd.start_back, o.at, 'the closing sound', 'moving') || a, this.sound(snd.stop_back || snd.end_back, o.at, 'the stopping sound', 'stop') || b]; }
+            else if (B.SOUNDS[lower(snd)]) four = B.SOUNDS[lower(snd)].slice();
+            else { const a = this.sound(snd, o.at, 'the moving sound', 'moving'); if (a) four = [a, 0, a, 0]; }
+            if (four) this.addSprite({ type: 709, stat: 0, cstat: 32896, tile: 2520, sector: i, x: this.sectorCenter(i), z: sec.floorz, ext: { data1: four[0], data2: four[1], data3: four[2], data4: four[3] } });
+            m._sounded = true;
           }
         }
         if (o.flicker) Object.assign(x(), { wave: o.flicker.wave, amplitude: o.flicker.amp, freq: o.flicker.freq, shadeAlways: 1, shadeFloor: 1, shadeCeiling: 1, shadeWalls: 1 });
@@ -1144,7 +1178,8 @@
     thing(t, at) {
       if (typeof t === 'string') t = { thing: t };
       if (!t || typeof t !== 'object') { this.err(at, 'a thing should be an object like {"thing": "shotgun", "room": "hall"}'); return; }
-      const name = pick(t, 'thing', 'item', 'monster', 'enemy', 'weapon', 'ammo', 'decoration', 'decor', 'light', 'start', 'sound', 'name', 'kind', 'what');
+      let name = pick(t, 'thing', 'item', 'monster', 'enemy', 'weapon', 'ammo', 'decoration', 'decor', 'light', 'start', 'name', 'kind', 'what');
+      if (name === undefined && t.sound !== undefined) name = 'sound effect';
       let def = null;
       if (isNum(t.type) && name === undefined) def = B.thing(Math.round(toNum(t.type))) || { type: Math.round(toNum(t.type)), name: 'type ' + t.type, stat: this.num(t.statnum, at, 'statnum', 0), cstat: 0, tile: this.num(t.tile, at, 'tile', 0), xr: 64, yr: 64, x: true, group: 'Raw' };
       else if (name !== undefined && pick(t, 'start') !== undefined && name === t.start && typeof t.start === 'boolean') def = B.thing(this.mode === 'bloodbath' ? 'bloodbath start' : 'player start');
@@ -1204,6 +1239,11 @@
         }
         for (const [k2, v] of Object.entries(t.data || {})) ext['data' + k2.replace(/^data/, '')] = this.num(v, at, 'data', 0);
         // a spawner makes a monster when triggered
+        // sound things (triggers.cpp, asound.cpp): what they play
+        if (def.type === 708) { ext.data2 = this.sound(t.sound, at, 'the sound effect', 'effect'); if (t.every !== undefined) { ext.busyTime = clamp(Math.round(this.num(t.every, at, 'every', 1) * 10), 1, 4095); ext.state = 1; } }
+        if (def.type === 711) ext.data1 = this.sound(t.sound, at, 'the player sound', 'voice');
+        if (def.type === 709) { const f = Array.isArray(t.sound) ? t.sound : [t.sound, t.stop, t.sound, t.stop]; [0, 1, 2, 3].forEach((k) => { ext['data' + (k + 1)] = this.sound(f[k], at, 'the sector sound', k % 2 ? 'stop' : 'moving'); }); }
+        if (def.type === 710) Object.assign(ext, this.ambientExt(t.sound, t, at, pos.room));
         if (def.type === 18) {
           const what = pick(t, 'spawns', 'makes', 'monster_type', 'dude');
           const md = what !== undefined ? B.thing(what) : B.thing('cultist');
@@ -1276,7 +1316,8 @@
       // centred on Caleb's eye: the game's use is a straight line from the eye (a lower switch can't be pressed)
       const h = this.num(pick(t, 'height', 'z'), at, 'height', B.PLAYER.eye);
       const floorz = this.floorZ(pos.si, pos.p[0], pos.p[1]);
-      const ext = { Push: 1, data1: this.num(t.sound, at, 'sound', 203), data2: this.num(t.sound_off, at, 'sound', 203) };
+      const click = t.sound !== undefined ? this.sound(t.sound, at, 'the switch', 'switch') : 203;
+      const ext = { Push: 1, data1: click, data2: t.sound_off !== undefined ? this.sound(t.sound_off, at, 'the switch', 'switch') : click };
       if (kind === 'button' || kind === 'push button') { ext.waitTime = 10; ext.restState = 0; }
       if (kinds[kind] === 21 || t.once) ext.triggerOnce = 1;
       const key = B.keyNumber(t.key);
@@ -1584,11 +1625,12 @@
       }
       for (const r of this.rooms) {
         if (!r.ambient || !r.sectors || !r.sectors.length) continue;
-        const AMB = { wind: 2001, water: 2007, fire: 2014, rain: 2031, drips: 2007 };
-        const id = isNum(r.ambient) ? Math.round(toNum(r.ambient)) : AMB[lower(r.ambient)];
-        if (!id) { this.warn(r.at, `unknown ambient sound "${r.ambient}"; give a sound number`); continue; }
-        const si = r.sectors[0], c = this.sectorCenter(si);
-        this.addSprite({ type: 710, stat: 12, cstat: 32896, tile: 2521, sector: si, x: c, z: MAP.sectors[si].floorz - 1024 * Z, ext: { data1: 1024, data2: 8192, data3: id, data4: 160 } });
+        const spec = typeof r.ambient === 'object' && !Array.isArray(r.ambient) ? r.ambient : { sound: r.ambient };
+        const ext = this.ambientExt(spec.sound, spec, r.at, r);
+        if (!ext.data3) continue;
+        const si = r.sectors[0], c = G.polyCentroid(r.poly) || this.sectorCenter(si);
+        const sec = this.sectorAt(Math.round(c[0]), Math.round(c[1]), r) >= 0 ? this.sectorAt(Math.round(c[0]), Math.round(c[1]), r) : si;
+        this.addSprite({ type: 710, stat: 12, cstat: 32896, tile: 2521, sector: sec, x: sec === si && !r.sectors.includes(sec) ? this.sectorCenter(si) : [Math.round(c[0]), Math.round(c[1])], z: MAP.sectors[sec].floorz - 512 * Z, ext });
       }
       if (this.secretCount) {
         const s = this.startSprite;

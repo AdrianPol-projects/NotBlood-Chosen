@@ -733,7 +733,8 @@
       <h3>Templates</h3><div id="addTpl"></div><h3>Things</h3><div id="addThings"></div>
       <datalist id="dlThings">${B.THINGS.map((t) => `<option value="${esc(t.name)}">`).join('')}</datalist>
       <datalist id="dlTex">${T.LIST.map((t) => `<option value="${esc(t[0])}">${esc(t[3])}</option>`).join('')}</datalist>
-      <datalist id="dlIds"></datalist>`;
+      <datalist id="dlIds"></datalist>
+      <datalist id="dlAmb">${window.MSSounds.search('', 'ambient').map((t) => `<option value="${esc(t.name)}">${esc(t.description)}</option>`).join('')}</datalist>`;
     const fill = () => {
       const q = $('addQ').value.toLowerCase().split(/\s+/).filter(Boolean);
       const hit = (s) => q.every((w) => s.toLowerCase().includes(w));
@@ -768,13 +769,14 @@
     const el = $('pTex');
     if (!el.dataset.ready) {
       el.dataset.ready = 1;
-      el.innerHTML = `<div class="btns" id="texModes"><button data-m="named" class="on">Textures</button><button data-m="tiles">All tiles</button><button data-m="anims">Animations</button></div>
+      el.innerHTML = `<div class="btns" id="texModes"><button data-m="named" class="on">Textures</button><button data-m="tiles">All tiles</button><button data-m="anims">Animations</button><button data-m="sounds">Sounds</button></div>
         <input class="search" id="texQ" placeholder="red brick, wood floor, grass, metal door…"><div class="note" id="texNote"></div><canvas id="animCv" width="256" height="200" style="display:none;width:100%;background:#000;border-radius:6px;image-rendering:pixelated"></canvas><div class="list" id="texList"></div>`;
       $('texQ').oninput = () => renderTextures();
-      el.querySelectorAll('#texModes button').forEach((b) => b.onclick = () => { texMode = b.dataset.m; el.querySelectorAll('#texModes button').forEach((x) => x.classList.toggle('on', x === b)); $('texQ').value = ''; $('texQ').placeholder = { named: 'red brick, wood floor, grass, metal door…', tiles: 'a tile number or a range: 1200-1300', anims: 'zombie, cultist, 4352, qav 55…' }[texMode]; stopAnim(); renderTextures(); });
+      el.querySelectorAll('#texModes button').forEach((b) => b.onclick = () => { texMode = b.dataset.m; el.querySelectorAll('#texModes button').forEach((x) => x.classList.toggle('on', x === b)); $('texQ').value = ''; $('texQ').placeholder = { named: 'red brick, wood floor, grass, metal door…', tiles: 'a tile number or a range: 1200-1300', anims: 'zombie, cultist, 4352, qav 55…', sounds: 'rain, stone door, thunder, latch… (or an ID)' }[texMode]; stopAnim(); renderTextures(); });
     }
     if (texMode === 'tiles') { renderAllTiles(); return; }
     if (texMode === 'anims') { renderAnims(); return; }
+    if (texMode === 'sounds') { renderSounds(); return; }
     $('animCv').style.display = 'none';
     $('texNote').textContent = (st.texPick ? `Pick a texture for ${st.texPick.what}. ` : '') + (GF && GF.ready() ? '' : 'Load your game files (top right) to see the pictures.');
     const q = $('texQ').value.trim();
@@ -847,6 +849,30 @@
     };
     step();
     animStop = () => { alive = false; cancelAnimationFrame(raf); };
+  }
+  // the sound list (data/blood_map_sounds.json): what each sound is and what it is for; ▶ plays it with SOUNDS.RFF
+  let sndKind = '';
+  function renderSounds() {
+    $('animCv').style.display = 'none';
+    const box = $('texList'); box.innerHTML = '';
+    const S = window.MSSounds, A = window.MSAudio;
+    const kinds = document.createElement('div'); kinds.className = 'btns';
+    for (const [k, n] of [['', 'all'], ['ambient', 'ambience'], ['moving', 'door/lift moving'], ['stop', 'door/lift stop'], ['switch', 'switch'], ['effect', 'effects'], ['voice', 'voices']]) {
+      const b = document.createElement('button'); b.textContent = n; b.className = sndKind === k ? 'on' : ''; b.onclick = () => { sndKind = k; renderSounds(); }; kinds.appendChild(b);
+    }
+    box.appendChild(kinds);
+    const list = S.search($('texQ').value, sndKind || null);
+    $('texNote').textContent = `${list.length} sounds. ` + (A && A.ready() ? '▶ plays one. ' : 'Load SOUNDS.RFF (Game files) to hear them. ') + 'Click a name to copy it: scripts take names, IDs or words.';
+    for (const t of list.slice(0, 300)) {
+      const d = document.createElement('div'); d.className = 'item'; d.style.cssText = 'display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:start';
+      const b = document.createElement('button'); b.textContent = '▶'; b.disabled = !(A && A.has(t.id)); b.title = 'Play';
+      b.onclick = (e) => { e.stopPropagation(); if (renderSounds.h) renderSounds.h.stop(); renderSounds.h = A.play(t.id, { volume: 0.8 }); };
+      const info = document.createElement('div');
+      info.innerHTML = `<div class="n">${esc(t.name)} <span class="d">${t.id} · ${t.seconds}s${t.loops ? ' · loops' : ''}${t.confidence !== 'high' ? ' · ' + t.confidence + ' confidence' : ''}</span></div><div class="d">${esc(t.description)}${t.transcript ? ' <i>"' + esc(t.transcript) + '"</i>' : ''}</div><div class="d" style="opacity:.7">${esc(t.category)}</div>`;
+      d.append(b, info);
+      d.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(t.name); toast(`"${t.name}" copied (sound ${t.id})`); };
+      box.appendChild(d);
+    }
   }
   function renderAnims() {
     const box = $('texList'); box.innerHTML = '';
@@ -1035,6 +1061,7 @@
     const ex = f.root.querySelectorAll('select'); const exSel = ex[ex.length - 1];
     exSel.value = o.exit === true ? 'true' : o.exit || ''; exSel.onchange = () => f.setKey('exit', exSel.value === 'true' ? true : exSel.value || undefined);
     f.text('teleport', 'teleports to', { list: 'dlIds', ph: 'a room id' });
+    if (typeof o.ambient !== 'object') f.text('ambient', 'ambience', { list: 'dlAmb', ph: 'rain, wind, crickets, drip…', title: 'a looping sound in and around the room: words, a name or an ID (Textures → Sounds lists them)' });
     f.sub('slope', 'slope', { make: () => ({ dir: 'east', rise: 512 }), keys: [['dir', 'rises to', 'select', DIRS], ['rise', 'by', 'num']] });
     f.sub('stairs', 'stairs', { make: () => ({ dir: 'north', rise: 1024 }), keys: [['dir', 'go up to', 'select', DIRS], ['rise', 'by', 'num'], ['count', 'steps', 'num']] });
     if (o.water || o.lava) f.note('Uses "water"/"lava": true; change it in JSON below.');
@@ -1121,6 +1148,7 @@
     f.select('wall', 'on wall', ['', 'north', 'east', 'south', 'west'].map((x) => [x, x || 'nearest']));
     f.num('height', 'height', { ph: 907, title: 'the centre, above the floor; at Caleb\'s eye (907) he can press it' });
     f.select('key', 'needs key', [['', 'none'], ...Object.keys(B.KEYS)]);
+    f.text('sound', 'click', { ph: 'latch (203)', title: 'the sound when pressed: words, a name or an ID' });
     f.text('opens', 'opens / moves', { list: 'dlIds', array: true, title: 'a short link; or use the Links tab' });
     fillIds();
     return f.root;
@@ -1191,7 +1219,7 @@
   $('fGame').onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = '';
     if (!files.length) return;
-    try { await GF.load(files); toast(`Game files: ${GF.tileCount()} tiles${GF.palette() ? ', palette' : ' (also pick BLOOD.RFF for the colours)'}`); }
+    try { await GF.load(files); toast(`Game files: ${GF.tileCount()} tiles${GF.palette() ? ', palette and animations' : ' (also pick BLOOD.RFF for the colours)'}${GF.hasSounds && GF.hasSounds() ? ', sounds' : ' (pick SOUNDS.RFF too for sounds)'}`); }
     catch (err) { toast('Could not read them: ' + err.message); }
     gameState();
   };
