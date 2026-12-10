@@ -1044,7 +1044,24 @@ PLAYNOW_ZIP = DATA_DIR / "playnow" / "blood.zip"
 PLAYNOW_MAX_ZIP = 500 * 1024 * 1024
 PLAYNOW_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
-<title>NotBlood: play now</title><link rel="stylesheet" href="/static/style.css"></head><body>
+<title>NotBlood: play now</title><link rel="stylesheet" href="/static/style.css">
+<style>
+/* big and high-contrast on every device: phones too, and Safari's own colours for form fields */
+body { font-size: 18px; }
+.login-box { width: min(440px, 100%%); padding: 24px 20px; gap: .8em; }
+.brand.big { white-space: normal; flex-wrap: wrap; text-align: center; font-size: 1.5em; line-height: 1.2; }
+.login-box label { font-weight: 600; color: #fff; }
+.login-box input[type=password], .login-box input[type=text] {
+  width: 100%%; font-size: 20px; padding: .6em .7em; border: 2px solid #9a8c87; border-radius: 8px;
+  background: #fff; color: #111; -webkit-text-fill-color: #111; caret-color: #111; letter-spacing: .05em; }
+.login-box button, .login-box .play-btn { width: 100%%; font-size: 20px; padding: .7em; color: #fff;
+  -webkit-text-fill-color: #fff; text-align: center; border-radius: 8px; }
+.login-box label.show { display: flex; gap: .5em; align-items: center; font-weight: 400; color: #e0d6d2; }
+.login-box label.show input { width: 1.3em; height: 1.3em; }
+.login-box .error { min-height: 0; font-weight: 600; }
+.login-box p { color: #ece4e0; line-height: 1.5; }
+.login-box .muted { color: #c2b5b0; font-size: .85em; }
+</style></head><body>
 <div class="screen"><div class="login-box">
 <div class="brand big"><span class="drop"></span>NOTBLOOD <em>PLAY NOW</em></div>
 %s
@@ -1068,7 +1085,10 @@ def playnow_page(body, status=200):
 def playnow_login_page(error="", action="/playnow/"):
     return playnow_page('''<form method="post" action="''' + action + '''">
 <label for="pw">Password</label>
-<input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+<input id="pw" name="password" type="password" autocomplete="current-password" autocapitalize="off"
+ autocorrect="off" spellcheck="false" required autofocus>
+<label class="show"><input type="checkbox" onclick="document.getElementById('pw').type = this.checked ? 'text' : 'password'">
+Show the password</label>
 <button type="submit">Open</button>
 <p class="error" role="alert">%s</p></form>''' % html.escape(error), 403 if error else 200)
 
@@ -1101,12 +1121,44 @@ async def files(request):
     if not PLAYNOW_PASSWORD:
         raise web.HTTPNotFound()
     if request.method == "POST":
-        return playnow_login(request, await request.post(), PLAYNOW_GAME, "/files/")
+        return playnow_login(request, await request.post(), "/files/", "/files/")
     if not playnow_allowed(request):
         return playnow_login_page(action="/files/")
     if not PLAYNOW_ZIP.is_file():
         return playnow_page('<p>blood.zip isn\'t on the server yet.</p>')
-    raise web.HTTPFound(PLAYNOW_GAME, headers={"Cache-Control": "no-store"})
+    return playnow_page(FILES_START % (PLAYNOW_GAME, json.dumps(PLAYNOW_GAME)))
+
+
+# A browser that played before keeps the game in its offline cache, and its old copy can be one that doesn't
+# fetch the files (or Safari takes a while to switch to the new one). This page is outside /play/, so the old
+# copy doesn't answer for it: it drops offline copies that aren't the current build, then opens the game.
+FILES_START = """<p id="msg">Starting the game&hellip;</p>
+<p><a class="play-btn" id="go" href="%s">Play</a></p>
+<p class="muted">The first time the Blood files download into this browser; after that it starts right away.</p>
+<script>
+(async function () {
+    var game = %s, gone = false;
+    function go() { if (!gone) { gone = true; location.replace(game); } }
+    setTimeout(go, 6000);
+    try {
+        var r = await fetch('/play/sw.js', { cache: 'no-store' });
+        var m = /var CACHE = '([^']+)'/.exec(await r.text());
+        if (m && window.caches) {
+            var stale = (await caches.keys()).filter(function (k) { return k.indexOf('notblood-') === 0 && k !== m[1]; });
+            if (stale.length) {
+                document.getElementById('msg').textContent = 'Updating the game\u2026';
+                await Promise.all(stale.map(function (k) { return caches.delete(k); }));
+                if (navigator.serviceWorker) {
+                    var regs = await navigator.serviceWorker.getRegistrations();
+                    await Promise.all(regs.filter(function (g) { return g.scope.indexOf('/play/') >= 0; })
+                        .map(function (g) { return g.unregister(); }));
+                }
+            }
+        }
+    } catch (e) { console.warn(e); }
+    go();
+})();
+</script>"""
 
 
 async def playnow_redirect(request):
@@ -1123,16 +1175,19 @@ async def playnow(request):
     if not PLAYNOW_ZIP.is_file():
         return playnow_page('<p>blood.zip isn\'t on the server yet.</p>')
     mb = round(PLAYNOW_ZIP.stat().st_size / 1048576)
-    return playnow_page('''<p><a class="play-btn" href="%s">Play Blood in this browser</a></p>
+    return playnow_page('''<p><a class="play-btn" href="/files/">Play Blood in this browser</a></p>
 <p class="muted">The first time the game files download into this browser (%d MB); after that the game starts
 right away. Already has Blood files: they stay.</p>
 <p><a class="play-btn" href="/playnow/blood.zip" download>Download blood.zip (%d MB)</a></p>
-<p class="muted">For a native build: unpack it into the game's folder.</p>''' % (PLAYNOW_GAME, mb, mb))
+<p class="muted">For a native build: unpack it into the game's folder.</p>''' % (mb, mb))
 
 
 async def playnow_zip(request):
-    if not playnow_allowed(request) or not PLAYNOW_ZIP.is_file():
+    if not PLAYNOW_PASSWORD or not PLAYNOW_ZIP.is_file():
         raise web.HTTPNotFound()
+    if not playnow_allowed(request):
+        # the game shows a link to /files/ for this
+        raise web.HTTPForbidden(headers={"Cache-Control": "no-store"})
     # private: Cloudflare caches .zip files by default, and would hand it to anyone
     return web.FileResponse(PLAYNOW_ZIP, headers={"Cache-Control": "private, no-store", "Content-Type": "application/zip",
                                                   "Content-Disposition": 'attachment; filename="blood.zip"'})

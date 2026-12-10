@@ -26,7 +26,7 @@ async def main():
         async with s.post(URL + "/playnow/", data={"password": "nope"}) as r:
             assert r.status == 403 and "Wrong password" in await r.text()
         async with s.get(URL + "/playnow/blood.zip") as r:
-            assert r.status == 404, "zip after a wrong password"
+            assert r.status == 403, "zip after a wrong password: the game links to /files/"
         async with s.post(URL + "/playnow/", data={"password": PW}) as r:
             assert r.status == 200 and "Play Blood in this browser" in await r.text()
         async with s.get(URL + "/playnow/blood.zip") as r:
@@ -43,13 +43,16 @@ async def main():
         async with s.post(URL + "/files/", data={"password": "nope"}) as r:
             assert r.status == 403 and "Wrong password" in await r.text()
         async with s.post(URL + "/files/", data={"password": PW}, allow_redirects=False) as r:
-            assert r.status == 303 and r.headers["Location"] == game, r.headers
+            assert r.status == 303 and r.headers["Location"] == "/files/", r.headers
         async with s.get(URL + "/files/", allow_redirects=False) as r:
-            assert r.status == 302 and r.headers["Location"] == game, "the password is remembered"
+            t = await r.text()
+            assert r.status == 200 and 'name="password"' not in t, "the password is remembered"
+            assert 'href="%s"' % game in t and 'location.replace(game)' in t, "then on to the game"
         async with s.get(URL + "/playnow/blood.zip") as r:
             assert r.status == 200 and await r.read() == data, "the game can download the files"
         async with s.get(URL + "/playnow/") as r:
-            assert "Play Blood in this browser" in await r.text(), "the same password opens /playnow/"
+            t = await r.text()
+            assert "Play Blood in this browser" in t and 'href="/files/"' in t, "the same password opens /playnow/"
     print("all playnow tests passed")
 
 
