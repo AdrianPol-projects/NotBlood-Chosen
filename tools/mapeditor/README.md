@@ -46,9 +46,15 @@ Files: `mapfile.js` (any .MAP read and written without losses), `mapgeo.js` (geo
 relay's copy), `test_mapcore.js` + `check_structure.py` + `test_walk.js` (tests: `node test_mapcore.js /tmp/out &&
 python3 check_structure.py /tmp/out/*.MAP && node test_walk.js && node test_gamefiles.js`).
 
-Not there yet: in the walkthrough, enemies, sliding/rotating/path sectors, teleporters, water and
-damage only change state or do nothing; editing in the 3D view; texture alignment tools; copying
-several objects at once; joining or splitting existing sectors (other than drawing new ones).
+**Tools** (☰ → Tools, and in a sector's panel): join two sectors, split one between two corners,
+align wall textures (one sector or all), shade gradients, find by type, tile or channel, statistics with
+the first free channel. The walkthrough runs combination switches, relays with delays and trigger
+generators too; sprites show the frame for where you stand (5 and 8 directions).
+
+Not there yet: in the walkthrough, sliding/rotating/path sectors, teleporters, water and damage only
+change state or do nothing; editing in the 3D view; copying several objects at once.
+[Blood Map Studio](../mapstudio/README.md) builds on these files: maps from descriptions, monsters
+that move and fight in the walk, the game's animations, and editing in 3D.
 
 For big projects on Windows there's [XMAPEDIT](https://github.com/NoOneBlood/xmapedit), the full Blood editor
 (keyboard and mouse); maps from either editor work in NotBlood Chosen.

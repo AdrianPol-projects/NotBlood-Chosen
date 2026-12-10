@@ -25,7 +25,7 @@ for (const t of TP.list()) {
     const r = C.compile(script, { debug: true });
     const name = `${t.name} facing ${facing}`;
     assert.ok(r.ok, `${name}:\n${r.report.text()}`);
-    const errs = V.structure(r.map).filter((p) => p.level === 'error');
+    const errs = V.structure(r.map, { strict: true }).filter((p) => p.level === 'error');
     assert.deepStrictEqual(errs, [], name);
     const odd = r.report.warnings.filter((w) => /covered|geometry|didn't fit|can't step/.test(w.message));
     assert.deepStrictEqual(odd.map((w) => w.message), [], name);

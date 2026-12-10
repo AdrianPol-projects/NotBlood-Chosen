@@ -48,7 +48,7 @@ async function main() {
       const out = o.out || path.join(path.dirname(file), (String(script.name || path.basename(file, '.json')).replace(/[^\w-]+/g, '_').toUpperCase().slice(0, 8) || 'MAP') + '.MAP');
       const res = S.build(script, { out, svg: o.svg, keepGoing: o['keep-going'] });
       console.log(o.json ? JSON.stringify(S.asJson(res), null, 1) : S.reportText(res));
-      process.exit(res.ok ? 0 : 1);
+      process.exitCode = res.ok ? 0 : 1;
       break;
     }
     case 'check': {
@@ -56,7 +56,7 @@ async function main() {
       const res = S.checkFile(file, { mode: o.mode });
       if (o.json) console.log(JSON.stringify(S.asJson(res), null, 1));
       else console.log(S.reportText(res));
-      process.exit(res.ok && !(res.check && res.check.problems.some((p) => p.level === 'error')) ? 0 : 1);
+      process.exitCode = res.ok && !(res.check && res.check.problems.some((p) => p.level === "error")) ? 0 : 1;
       break;
     }
     case 'fix': {
@@ -124,7 +124,7 @@ async function main() {
       const r = await G.run(G.parseArgs([file, ...extra]));
       for (const s of r.shots) console.log('screenshot: ' + s);
       for (const e of r.errors) console.log('game error: ' + e);
-      process.exit(r.errors.length ? 1 : 0);
+      process.exitCode = r.errors.length ? 1 : 0;
       break;
     }
     case undefined: case 'help': case '--help': case '-h': console.log(HELP); break;

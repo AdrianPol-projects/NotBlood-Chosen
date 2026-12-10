@@ -179,7 +179,7 @@ between rooms that are apart, straight or with one bend; it ramps if the floors 
 
 - `kind`: `switch` (flips on/off each press), `button` (pops back), `once`
 - `look`: `knob, two buttons, lever, lever box, light switch, button, red button, skull portrait, horned plaque, pull chain, dial`
-- `wall`: which wall of the room it hangs on; `height` above the floor (640)
+- `wall`: which wall of the room it hangs on; `height` of its centre above the floor (907, Caleb's eye: the game's "use" is a straight line from the eye, so a much lower or higher switch can't be pressed)
 - `opens` (also `controls`, `targets`): a short way to write a link; `"action": "toggle"` changes what it does
 - `key`, `locked`
 

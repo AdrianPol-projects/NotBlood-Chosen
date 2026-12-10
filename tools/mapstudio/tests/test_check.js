@@ -45,12 +45,12 @@ const red = dmg.walls.findIndex((w) => w.nextwall >= 0);
 const other = dmg.walls[red].nextwall;
 dmg.walls[red].nextwall = -1; dmg.walls[red].nextsector = -1;
 dmg.sprites[0].sectnum = (dmg.sprites[0].sectnum + 1) % dmg.sectors.length;
-const before = S.V.structure(dmg).filter((p) => p.level === 'error').length;
+const before = S.V.structure(dmg, { strict: true }).filter((p) => p.level === 'error').length;
 assert.ok(before > 0, 'the damage was not noticed');
 const { fixed } = S.K.fix(dmg);
 assert.ok(fixed.length >= 2, 'fix did nothing: ' + fixed.join('; '));
 assert.strictEqual(dmg.walls[red].nextwall, other, 'the wall link was not put back');
-assert.deepStrictEqual(S.V.structure(dmg).filter((p) => p.level === 'error'), [], 'still broken after fix');
+assert.deepStrictEqual(S.V.structure(dmg, { strict: true }).filter((p) => p.level === 'error'), [], 'still broken after fix');
 
 // ---- monsters always carry an x-sprite (the game stops without one); a map without them is caught and fixed ----
 {
@@ -120,4 +120,21 @@ console.log('check ok: examples clean, 4 mistakes found, fix repairs, command li
   assert.strictEqual(JSON.parse(res[2].result.content[0].text).ok, true);
   assert.ok(res[3].result.isError && /not valid JSON/.test(res[3].result.content[0].text));
   console.log('mcp ok: ' + res[1].result.tools.length + ' tools');
+}
+
+// ---- Blood's own maps (in notblood.pk3): the checker runs on every one and finds no errors in them ------
+{
+  const pk3 = path.join(__dirname, '..', '..', '..', 'notblood.pk3');
+  let dir = null;
+  try { dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bloodmaps-')); execFileSync('unzip', ['-q', '-j', '-o', pk3, 'validatedemos/*.MAP', 'validatedemos/*.map', '-d', dir], { stdio: 'ignore' }); } catch (e) { dir = null; }
+  const maps = dir ? fs.readdirSync(dir).filter((f) => /\.map$/i.test(f)) : [];
+  if (!maps.length) console.log('Blood maps skipped: no notblood.pk3 or unzip');
+  else {
+    for (const f of maps) {
+      const res = S.checkFile(path.join(dir, f));
+      const errs = res.check.problems.filter((p) => p.level === 'error');
+      assert.deepStrictEqual(errs, [], `${f}: the game plays it, but the checker calls these errors`);
+    }
+    console.log(`Blood maps ok: ${maps.length} of Blood's maps check without errors`);
+  }
 }

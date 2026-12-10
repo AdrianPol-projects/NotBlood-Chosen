@@ -56,7 +56,10 @@
   function structure(map, opts) {
     opts = opts || {};
     const out = [];
-    const P = (level, at, message) => out.push({ level, at, message });
+    const P = (level, at, message, hint) => { const o = { level, at, message }; if (hint) o.hint = hint; out.push(o); };
+    // faults the game puts up with (Blood's own maps have them): errors for maps Map Studio builds (strict),
+    // warnings for any other map
+    const SOFT = opts.strict ? 'error' : 'warning';
     const S = map.sectors, W = map.walls, SP = map.sprites;
     if (!S.length) { P('error', 'map', 'the map has no sectors'); return out; }
     for (const k of ['sectors', 'walls', 'sprites']) {
@@ -74,12 +77,17 @@
       const loops = loopsOf(map, si);
       if (!loops) { P('error', at, "its walls don't join up into closed loops"); return; }
       const pts = loops.map((l) => l.map((i) => [W[i].x, W[i].y]));
-      if (area2(pts[0]) <= 0) P('error', at, 'its first loop of walls must be its outline, going clockwise');
-      for (let k = 1; k < pts.length; k++) {
-        if (area2(pts[k]) >= 0) P('error', at, `loop ${k + 1} of its walls is a hole, so it must go counter-clockwise`);
+      // the outline is the biggest loop (Build doesn't need it first; Map Studio writes it first); it goes
+      // clockwise and the holes the other way, so the sector is on the right of every wall
+      let outer = 0;
+      pts.forEach((q, k) => { if (Math.abs(area2(q)) > Math.abs(area2(pts[outer]))) outer = k; });
+      if (area2(pts[outer]) <= 0) P(SOFT, at, `its outline (loop ${outer + 1} of its walls) must go clockwise`);
+      for (let k = 0; k < pts.length; k++) {
+        if (k === outer) continue;
+        if (area2(pts[k]) >= 0) P(SOFT, at, `loop ${k + 1} of its walls is a hole, so it must go counter-clockwise`);
         const p = pts[k][0], q = pts[k][1];
         const mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-        if (!pointInPoly(mid[0], mid[1], pts[0])) P('error', at, `hole ${k} is not inside the sector's outline`);
+        if (!pointInPoly(mid[0], mid[1], pts[outer])) P(SOFT, at, `hole ${k + 1} is not inside the sector's outline`);
       }
       for (const l of loops) for (const i of l) {
         const w = W[i], w2 = W[w.point2];
@@ -89,17 +97,18 @@
       const door = s.type === 600 || (s.ext && s.ext.onCeilZ !== undefined && s.ext.onCeilZ !== s.ext.offCeilZ);
       let worst = Infinity;
       for (const l of loops) for (const i of l) worst = Math.min(worst, slopeZ(map, si, W[i].x, W[i].y, 'floor') - slopeZ(map, si, W[i].x, W[i].y, 'ceiling'));
-      if (worst < 0 && !door) P('error', at, `its floor goes above its ceiling (by ${Math.round(-worst / 16)} units)`);
+      if (worst < 0 && !door) P(SOFT, at, `its floor goes above its ceiling (by ${Math.round(-worst / 16)} units)`);
       else if (worst === 0 && !door && !(s.ceilingstat & 1)) P('warning', at, 'its floor touches its ceiling, so nobody can go in');
       if (s.ceilingpicnum < 0 || s.ceilingpicnum >= LIMITS.tiles || s.floorpicnum < 0 || s.floorpicnum >= LIMITS.tiles) P('error', at, 'a picture number is out of range');
       if (s.type === 600 || s.type === 614) {
         const x = s.ext;
-        if (!x) P('error', at, 'a moving sector without its extra data');
+        if (!x) P(SOFT, at, 'a moving sector without its extra data');
         else {
           const st = x.state ? 'on' : 'off';
-          if (x[st + 'CeilZ'] !== s.ceilingz || x[st + 'FloorZ'] !== s.floorz) P('error', at, `it starts away from its ${st} position`);
+          // the game moves it there when the level starts (trInit); worth knowing, not a fault
+          if (x[st + 'CeilZ'] !== s.ceilingz || x[st + 'FloorZ'] !== s.floorz) P('note', at, `it is drawn away from its ${st} position; the game moves it there when the level starts`);
           if (!x.busyTimeA && !x.busyTimeB) P('warning', at, 'it moves in no time (busy time 0)');
-          if (x.onCeilZ > x.onFloorZ || x.offCeilZ > x.offFloorZ) P('error', at, 'when it moves its floor ends above its ceiling');
+          if (x.onCeilZ > x.onFloorZ || x.offCeilZ > x.offFloorZ) P(SOFT, at, 'when it moves its floor ends above its ceiling');
         }
       }
     });
@@ -110,21 +119,21 @@
       if (w.nextwall >= 0) {
         const o = W[w.nextwall];
         if (!o) { P('error', at, 'nextwall is out of range'); return; }
-        if (o.nextwall !== i) P('error', at, `its other side (wall ${w.nextwall}) doesn't point back`);
-        if (o.x !== W[w.point2].x || o.y !== W[w.point2].y || W[o.point2].x !== w.x || W[o.point2].y !== w.y) P('error', at, `it and its other side (wall ${w.nextwall}) are not the same line`);
-        if (owner[w.nextwall] !== w.nextsector) P('error', at, `nextsector is ${w.nextsector} but its other side is in sector ${owner[w.nextwall]}`);
-      } else if (w.nextsector >= 0) P('error', at, 'it has a nextsector but no nextwall');
+        if (o.nextwall !== i) P(SOFT, at, `its other side (wall ${w.nextwall}) doesn't point back`);
+        if (o.x !== W[w.point2].x || o.y !== W[w.point2].y || W[o.point2].x !== w.x || W[o.point2].y !== w.y) P(SOFT, at, `it and its other side (wall ${w.nextwall}) are not the same line`);
+        if (owner[w.nextwall] !== w.nextsector) P(SOFT, at, `nextsector is ${w.nextsector} but its other side is in sector ${owner[w.nextwall]}`);
+      } else if (w.nextsector >= 0) P(SOFT, at, 'it has a nextsector but no nextwall');
     });
     SP.forEach((s, i) => {
       const at = `sprite ${i}`;
       if (s.statnum >= 1024) return;
       if (s.sectnum < 0 || s.sectnum >= S.length) { P('error', at, 'its sector is out of range'); return; }
       if (s.picnum < 0 || s.picnum >= LIMITS.tiles) P('error', at, 'its picture number is out of range');
-      if (!inSector(map, s.sectnum, s.x, s.y)) P('error', at, `it is not inside its sector (${s.sectnum})`);
+      if (!inSector(map, s.sectnum, s.x, s.y)) P(SOFT, at, `it is not inside its sector (${s.sectnum})`);
       const f = slopeZ(map, s.sectnum, s.x, s.y, 'floor'), c = slopeZ(map, s.sectnum, s.x, s.y, 'ceiling');
       const sec = S[s.sectnum];
       const moving = sec.ext && (sec.ext.onFloorZ !== sec.ext.offFloorZ || sec.ext.onCeilZ !== sec.ext.offCeilZ);
-      if (s.z > f + 16 && !moving) P('error', at, `it is ${Math.round((s.z - f) / 16)} units below the floor`);
+      if (s.z > f + 16 && !moving) P(SOFT, at, `it is ${Math.round((s.z - f) / 16)} units below the floor`);
       if (s.z < c - 16 && !(sec.ceilingstat & 1) && !moving) P('warning', at, `it is ${Math.round((c - s.z) / 16)} units above the ceiling`);
       // Blood stops the game (an assertion in actor.cpp) on a monster without an x-sprite
       if (s.statnum === 6 && !s.ext) P('error', at, `it is a monster (type ${s.type}) without an x-sprite: the game stops when the level starts`, 'msmap fix adds one');

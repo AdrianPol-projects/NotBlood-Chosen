@@ -17,7 +17,7 @@ let n = 0;
 function build(script, name, opts) {
   const r = C.compile(script, Object.assign({ debug: true }, opts));
   if (!r.ok) throw new Error(`${name} didn't compile:\n${r.report.text()}`);
-  const probs = V.structure(r.map, { mode: r.compiler.mode }).filter((p) => p.level === 'error');
+  const probs = V.structure(r.map, { mode: r.compiler.mode, strict: true }).filter((p) => p.level === 'error');
   assert.deepStrictEqual(probs, [], `${name}: structure problems`);
   const bytes = MF.writeMap(r.map);
   const back = MF.parseMap(bytes);
@@ -25,7 +25,7 @@ function build(script, name, opts) {
   assert.strictEqual(back.walls.length, r.map.walls.length);
   assert.strictEqual(back.sprites.length, r.map.sprites.length);
   assert.ok(back.crcOk, 'crc');
-  assert.deepStrictEqual(V.structure(back, { mode: r.compiler.mode }).filter((p) => p.level === 'error'), [], `${name}: problems after reading it back`);
+  assert.deepStrictEqual(V.structure(back, { mode: r.compiler.mode, strict: true }).filter((p) => p.level === 'error'), [], `${name}: problems after reading it back`);
   // the same bytes again
   assert.ok(Buffer.from(MF.writeMap(back)).equals(Buffer.from(bytes)), `${name}: writing it again changes it`);
   const file = path.join(OUT, name + '.MAP');

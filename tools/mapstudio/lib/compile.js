@@ -1273,7 +1273,8 @@
       if (pic === undefined) { this.err(at, `unknown switch look "${look}"`, 'looks: ' + Object.keys(B.SWITCH_LOOKS).join(', ')); return; }
       const pos = this.spot(Object.assign({}, t, { spot: t.spot || (t.wall && !t.at ? lower(t.wall) : t.spot) }), at, 'switch');
       if (!pos) return;
-      const h = this.num(pick(t, 'height', 'z'), at, 'height', 640);
+      // centred on Caleb's eye: the game's use is a straight line from the eye (a lower switch can't be pressed)
+      const h = this.num(pick(t, 'height', 'z'), at, 'height', B.PLAYER.eye);
       const floorz = this.floorZ(pos.si, pos.p[0], pos.p[1]);
       const ext = { Push: 1, data1: this.num(t.sound, at, 'sound', 203), data2: this.num(t.sound_off, at, 'sound', 203) };
       if (kind === 'button' || kind === 'push button') { ext.waitTime = 10; ext.restState = 0; }

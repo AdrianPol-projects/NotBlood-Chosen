@@ -17,9 +17,9 @@ name: Release builds
   workflow_dispatch:
     inputs:
       only:
-        description: 'Platforms to build: android-beta (only the Android APK of the pre-release "v<version>-beta" is replaced); mapeditor (the map editor, tools/mapeditor, as its own pre-release "mapeditor-v<version>"); all; beta (all, into the pre-release "v<version>-beta": public, but never "latest"); beta-publish (builds nothing, makes a draft v<version>-beta public); only macos, android or web (then only that download of the release is replaced); android-test (an APK artifact, nothing published); linux-test (the Linux builds as artifacts, nothing published)'
+        description: 'Platforms to build: android-beta (only the Android APK of the pre-release "v<version>-beta" is replaced); mapeditor (the map editor, tools/mapeditor, as its own pre-release "mapeditor-v<version>"); mapstudio (Blood Map Studio, tools/mapstudio, as its own pre-release "mapstudio-v<version>"); all; beta (all, into the pre-release "v<version>-beta": public, but never "latest"); beta-publish (builds nothing, makes a draft v<version>-beta public); only macos, android or web (then only that download of the release is replaced); android-test (an APK artifact, nothing published); linux-test (the Linux builds as artifacts, nothing published)'
         type: choice
-        options: [android-beta, mapeditor, all, beta, beta-publish, macos, android, web, android-test, linux-test]
+        options: [android-beta, mapeditor, mapstudio, all, beta, beta-publish, macos, android, web, android-test, linux-test]
         default: android-beta
 
 permissions:
@@ -324,6 +324,34 @@ jobs:
             gh release edit "$TAG" --title "$TITLE" --notes-file tools/mapeditor/README.md
           else
             gh release create "$TAG" BloodMapMaker.html tools/mapeditor/AI_PROMPT.md --prerelease --latest=false --target "$GITHUB_SHA" --title "$TITLE" --notes-file tools/mapeditor/README.md
+          fi
+
+  # Blood Map Studio (tools/mapstudio): tested, one HTML file and the agent guide, in its own release
+  mapstudio:
+    name: Map Studio
+    if: github.event_name == 'workflow_dispatch' && inputs.only == 'mapstudio'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: |
+          cd tools/mapstudio
+          npm test
+          node ../mapeditor/test_walk.js && node ../mapeditor/test_gamefiles.js && node ../mapeditor/test_mapgeo.js
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n "s/.*const VERSION = '\(.*\)';/\1/p" tools/mapstudio/lib/compile.js)
+          node tools/mapstudio/build.js
+          cp tools/mapstudio/dist/MapStudio.html BloodMapStudio.html
+          TAG="mapstudio-v$version"
+          TITLE="Blood Map Studio $version (maps from descriptions, for people and AI agents)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" BloodMapStudio.html tools/mapstudio/AGENTS.md --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file tools/mapstudio/README.md
+          else
+            gh release create "$TAG" BloodMapStudio.html tools/mapstudio/AGENTS.md --prerelease --latest=false --target "$GITHUB_SHA" --title "$TITLE" --notes-file tools/mapstudio/README.md
           fi
 
   # a draft beta from earlier builds made public, without building again

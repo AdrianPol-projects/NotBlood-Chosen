@@ -55,6 +55,10 @@ Pages and installing as an app need **https**. A Cloudflare tunnel or Caddy with
 
 `http://<server>/mapmaker` is Blood Map Maker, a map editor that works in any browser, phones included ([tools/mapeditor](tools/mapeditor/README.md)). It needs no key: it's only a page, the maps stay on the player's device.
 
+## Map Studio at /mapstudio
+
+`http://<server>/mapstudio` is Blood Map Studio ([tools/mapstudio](tools/mapstudio/README.md)): maps described as rooms, doors, links and templates, checked, walked in 3D. Its **In the game** button hands the map to the browser version of the game on the same server (`/play/?testmap=1`), which starts it with your Blood files already in that browser. Like the map maker it needs no key.
+
 ## What you need
 
 - A machine that stays on: Linux, macOS, Windows with WSL, or a Raspberry Pi.

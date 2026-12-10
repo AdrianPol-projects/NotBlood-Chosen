@@ -131,7 +131,7 @@
       const lost = [];
       SP.forEach((s, i) => { if ((s.type >= 40 && s.type <= 145) && !reach.seen.has(s.sectnum)) lost.push(`${(B.thing(s.type) || { name: 'type ' + s.type }).name} (sprite ${i})`); });
       if (lost.length) say('warning', 'things', `${lost.length} pickups are where Caleb can't get: ${lost.slice(0, 6).join(', ')}${lost.length > 6 ? ', ...' : ''}`);
-      for (const s of starts) if (!reach.seen.has(s.sectnum)) say('error', nameOf(s.sectnum), `a ${s.type === 1 ? 'player' : 'bloodbath'} start is in a place the other starts can't reach`);
+      for (const s of starts) if (!reach.seen.has(s.sectnum)) say(opts.strict ? 'error' : 'warning', nameOf(s.sectnum), `a ${s.type === 1 ? 'player' : 'bloodbath'} start is in a place the other starts can't reach`);
       // places you can fall into and not leave
       const back = reachability(map, g, start, Object.assign({}, opts, { reverse: true, keys: reach.keys, channels: reach.channels }));
       const traps = new Map();

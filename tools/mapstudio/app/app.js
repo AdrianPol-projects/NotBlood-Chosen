@@ -89,7 +89,7 @@
       for (const p of r.report.errors.concat(r.report.warnings, r.report.notes)) st.problems.push(p);
       if (r.map) {
         try {
-          const c = K.check(r.map, { mode: r.compiler.mode, names: r.summary.names, skip: new Set(r.summary.windows) });
+          const c = K.check(r.map, { mode: r.compiler.mode, names: r.summary.names, skip: new Set(r.summary.windows), strict: true });
           st.check = c;
           for (const p of c.problems) st.problems.push(p);
         } catch (e) { st.problems.push({ level: 'warning', at: 'checker', message: 'the checker stopped: ' + e.message }); }
@@ -1119,7 +1119,7 @@
     f.select('kind', 'kind', ['switch', 'button', 'once']);
     f.select('look', 'look', Object.keys(B.SWITCH_LOOKS));
     f.select('wall', 'on wall', ['', 'north', 'east', 'south', 'west'].map((x) => [x, x || 'nearest']));
-    f.num('height', 'height', { ph: 640 });
+    f.num('height', 'height', { ph: 907, title: 'the centre, above the floor; at Caleb\'s eye (907) he can press it' });
     f.select('key', 'needs key', [['', 'none'], ...Object.keys(B.KEYS)]);
     f.text('opens', 'opens / moves', { list: 'dlIds', array: true, title: 'a short link; or use the Links tab' });
     fillIds();

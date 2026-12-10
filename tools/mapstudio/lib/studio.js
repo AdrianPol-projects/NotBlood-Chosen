@@ -31,7 +31,7 @@ function build(script, opts) {
   const r = C.compile(script, { keepGoing: !!opts.keepGoing });
   const res = { ok: r.ok, report: r.report, summary: r.summary, map: r.map, compiler: r.compiler, check: null, files: [] };
   if (r.map) {
-    res.check = K.check(r.map, { mode: r.compiler.mode, names: r.summary.names, skip: new Set(r.summary.windows) });
+    res.check = K.check(r.map, { mode: r.compiler.mode, names: r.summary.names, skip: new Set(r.summary.windows), strict: true });
     if (res.check.problems.some((p) => p.level === 'error')) res.ok = false;
     if (opts.out) { fs.writeFileSync(opts.out, MF.writeMap(r.map)); res.files.push(opts.out); }
     if (opts.svg) { fs.writeFileSync(opts.svg, TV.svg(r.map, { labels: r.summary.rooms, width: opts.width || 1600 })); res.files.push(opts.svg); }
@@ -45,7 +45,7 @@ function reportText(res) {
   if (rep) lines.push(rep);
   if (res.check) { const t = K.text({ problems: res.check.problems.filter((p) => !(res.report && p.level === 'note' && false)) }); if (t) lines.push(t); }
   const s = res.summary || {}, st = (res.check && res.check.stats) || {};
-  if (res.map) lines.push(`${res.ok ? 'OK' : 'NOT OK'}: ${s.sectors} sectors, ${s.walls} walls, ${s.sprites} sprites; ${Object.keys(s.rooms || {}).length} rooms, ${Object.keys(s.doors || {}).length} doors/openings; ${st.weapons || 0} weapons, ${st.monsters || 0} monsters, ${s.secrets || 0} secrets; Caleb can reach ${st.reachable}/${s.sectors} sectors`);
+  if (res.map) lines.push(`${res.ok ? 'OK' : 'NOT OK'}: ${s.sectors} sectors, ${s.walls} walls, ${s.sprites} sprites; ${Object.keys(s.rooms || {}).length} rooms, ${Object.keys(s.doors || {}).length} doors/openings; ${st.weapons || 0} weapons, ${st.monsters || 0} monsters, ${s.secrets || 0} secrets; ${st.reachable != null ? `Caleb can reach ${st.reachable}/${s.sectors} sectors` : 'no player start, so reaching was not checked'}`);
   else lines.push('NOT OK: no map was made');
   for (const f of res.files || []) lines.push(`wrote ${f}`);
   return lines.join('\n');
@@ -69,7 +69,9 @@ function checkFile(file, opts) {
   if (/\.json$/i.test(file)) return build(parseScript(fs.readFileSync(file, 'utf8'), file), opts);
   const map = readMapFile(file);
   const mode = opts.mode || (map.sprites.filter((s) => s.type === 2).length >= 2 ? 'bloodbath' : 'single');
-  return { ok: true, map, check: K.check(map, { mode }), summary: { sectors: map.sectors.length, walls: map.walls.length, sprites: map.sprites.length }, files: [] };
+  const check = K.check(map, { mode });
+  const secrets = map.sectors.filter((q) => q.ext && q.ext.txID === 2).length + map.sprites.filter((q) => q.ext && q.ext.txID === 2).length + map.walls.filter((q) => q.ext && q.ext.txID === 2).length;
+  return { ok: !check.problems.some((p) => p.level === 'error'), map, check, summary: { sectors: map.sectors.length, walls: map.walls.length, sprites: map.sprites.length, secrets }, files: [] };
 }
 
 // lists
