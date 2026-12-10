@@ -74,6 +74,7 @@
   <label class="row" style="margin:0"><span>Grid</span><select id="feGrid"><option>16</option><option>64</option><option>128</option><option selected>256</option><option>512</option><option>1024</option></select></label>
   <label class="row" style="margin:0"><span>Links</span><select id="feLinks"><option value="sel">of the selected</option><option value="all">all</option><option value="none">none</option></select></label>
   <button id="feSettings">Map settings</button>
+  <button id="feToolsMenu">Tools (align, find, statistics, repair)</button>
   <button id="feBack">Back to the simple editor</button>
   <input id="feFile" type="file" accept=".map,.MAP" hidden>
 </div>`;
@@ -99,6 +100,7 @@
     $('feGrid').onchange = (e) => { st.grid = +e.target.value; draw(); };
     $('feLinks').onchange = (e) => { st.links = e.target.value; draw(); };
     $('feSettings').onclick = () => { $('feMenu').classList.remove('open'); settingsPanel(); };
+    $('feToolsMenu').onclick = () => { $('feMenu').classList.remove('open'); toolsPanel(); };
     $('feBack').onclick = () => { $('feMenu').classList.remove('open'); close(); };
     $('feBadge').onclick = checkPanel;
     const cv = $('feCv');
@@ -472,6 +474,7 @@
   function tap(sx, sy) {
     lastTap = Date.now(); { const r = document.getElementById('feCv').getBoundingClientRect(); lastTapXY = [r.left + sx, r.top + sy]; }
     const m = st.map, p = toMap(sx, sy);
+    if (st.pending) { pendingTap(p); return; }
     if (st.tool === 'select' || st.tool === 'erase') {
       const sp = spriteAt(p);
       if (sp >= 0) {
@@ -664,9 +667,13 @@
       + bitsField('Ceiling flags (sky, slope, …)', sec, 'ceilingstat', BITS.sectorStat)
       + '<details><summary>More</summary>' + field('Visibility', sec, 'visibility', 'num') + field('Hitag', sec, 'hitag', 'num') + '</details>'
       + extraSection('sector', sec, re) + linksSection('sector', s, sec)
-      + '<div class="btns"><button id="feWalls" class="small">Wall tile for all its walls…</button><button id="feWalkHere" class="small">Walk from here</button><button id="feDelS" class="small">Delete sector</button><button id="feDone" class="small on">Done</button></div>');
+      + '<div class="btns"><button id="feWalls" class="small">Wall tile for all its walls…</button><button id="feJoin" class="small">Join with…</button><button id="feSplitS" class="small">Split…</button><button id="feAlign" class="small">Align its textures</button><button id="feShade" class="small">Shade gradient…</button><button id="feWalkHere" class="small">Walk from here</button><button id="feDelS" class="small">Delete sector</button><button id="feDone" class="small on">Done</button></div>');
     bind();
     $('feWalls').onclick = () => UI().openTiles(st.map.walls[sec.wallptr].picnum, null, (n) => { snapshot(); for (let w = sec.wallptr; w < sec.wallptr + sec.wallnum; w++) st.map.walls[w].picnum = n; changed(); });
+    $('feJoin').onclick = () => { st.pending = { kind: 'join', s }; closeSheet(); toast('Tap the sector to join with sector ' + s); };
+    $('feSplitS').onclick = () => { st.pending = { kind: 'split', s }; closeSheet(); toast('Tap two corners of sector ' + s + ' (the line between them splits it)'); };
+    $('feAlign').onclick = () => alignSectors([s]);
+    $('feShade').onclick = () => { const a = prompt('Shade from (this sector) to (the farthest neighbour), like 0 24', '0 24'); if (!a) return; const [f, t] = a.split(/[\s,]+/).map(Number); if (isNaN(f) || isNaN(t)) return; gradient(s, f, t); };
     $('feWalkHere').onclick = () => { const p = objPos('sector', s); open3d({ x: p[0], y: p[1], sector: s, z: -sec.floorz / Z, ang: 0, pitch: 0 }); };
     $('feDelS').onclick = () => { snapshot(); G().deleteSector(st.map, s); st.sel = null; closeSheet(); changed(); };
     $('feDone').onclick = () => { st.sel = null; closeSheet(); draw(); };
@@ -779,6 +786,85 @@
     };
     render('');
   }
+  // ---- XMAPEDIT-style tools: join, split, align, gradients, find, statistics ---------------------------------
+  function wallAtCorner(s, c) {
+    if (!c) return -1;
+    const sec = st.map.sectors[s];
+    for (let w = sec.wallptr; w < sec.wallptr + sec.wallnum; w++) if (st.map.walls[w].x === c[0] && st.map.walls[w].y === c[1]) return w;
+    return -1;
+  }
+  function pendingTap(p) {
+    const pd = st.pending, m = st.map;
+    if (pd.kind === 'join') {
+      const s = G().sectorAt(m, p[0], p[1], -1);
+      st.pending = null; hint();
+      if (s < 0) { toast('No sector there'); return; }
+      try { snapshot(); G().joinSectors(m, pd.s, s); toast('Joined into sector ' + Math.min(pd.s, s)); st.sel = null; closeSheet(); changed(); }
+      catch (e) { st.undo.pop(); toast(e.message); }
+      return;
+    }
+    if (pd.kind === 'split') {
+      const w = wallAtCorner(pd.s, cornerAt(p));
+      if (w < 0) { toast('Tap a corner of sector ' + pd.s); return; }
+      if (pd.first === undefined) { pd.first = w; toast('Now the other corner'); draw(); return; }
+      st.pending = null; hint();
+      try { snapshot(); G().splitSector(m, pd.s, pd.first, w); toast('Split in two'); st.sel = null; closeSheet(); changed(); }
+      catch (e) { st.undo.pop(); toast(e.message); }
+    }
+  }
+  const tileW = (n) => { const t = root.GameFiles && root.GameFiles.tile(n); if (t) return t.w; const i = root.MSTileInfo && root.MSTileInfo.info(n); return i ? i.w : 64; };
+  function alignSectors(list) { snapshot(); const n = G().alignWalls(st.map, list, tileW); changed(); toast(n + ' walls aligned'); }
+  // shade from light to dark across the selected sector and its neighbours of the same height (a light gradient)
+  function gradient(s, from, to) {
+    const m = st.map, seen = [s], q = [s];
+    while (q.length && seen.length < 64) { const c = q.shift(), sec = m.sectors[c]; for (let w = sec.wallptr; w < sec.wallptr + sec.wallnum; w++) { const n = m.walls[w].nextsector; if (n >= 0 && !seen.includes(n)) { seen.push(n); q.push(n); } } }
+    snapshot();
+    seen.forEach((c, i) => { const v = Math.round(from + (to - from) * (seen.length > 1 ? i / (seen.length - 1) : 0)), sec = m.sectors[c]; sec.floorshade = sec.ceilingshade = v; for (let w = sec.wallptr; w < sec.wallptr + sec.wallnum; w++) m.walls[w].shade = v; });
+    changed(); toast(seen.length + ' sectors shaded ' + from + ' to ' + to);
+  }
+  function findPanel() {
+    openSheet('<h3>Find</h3><div class="row"><label>Sprite type, tile or channel</label><input id="feFindQ" type="text" placeholder="e.g. 203, zombie, tile 1074, channel 101"></div><div id="feFindR" class="problems"></div><div class="btns"><button id="feDone" class="small on">Close</button></div>');
+    const run = () => {
+      const q = $('feFindQ').value.trim().toLowerCase(), m = st.map, out = [];
+      if (!q) { $('feFindR').innerHTML = ''; return; }
+      const num = +(/\d+/.exec(q) || [NaN])[0];
+      const hit = (kind, i, o, why) => out.push({ kind, i, why });
+      for (const [kind, list] of [['sector', m.sectors], ['wall', m.walls], ['sprite', m.sprites]]) list.forEach((o, i) => {
+        const x = o.ext;
+        if (/channel|tx|rx/.test(q) && x && (x.txID === num || x.rxID === num)) hit(kind, i, o, (x.txID === num ? 'sends' : 'listens') + ' on ' + num);
+        else if (/tile/.test(q) && (o.picnum === num || o.floorpicnum === num || o.ceilingpicnum === num || o.overpicnum === num)) hit(kind, i, o, 'tile ' + num);
+        else if (!/channel|tx|rx|tile/.test(q)) { const name = typeName(kind, o.type).toLowerCase(); if ((num === o.type && !isNaN(num)) || (isNaN(num) && name.includes(q))) hit(kind, i, o, typeName(kind, o.type)); }
+      });
+      $('feFindR').innerHTML = out.length ? out.slice(0, 200).map((r, k) => '<div class="warning" data-k="' + k + '" style="cursor:pointer">' + esc(r.kind + ' ' + r.i + ': ' + r.why) + '</div>').join('') + (out.length > 200 ? '<div>…' + (out.length - 200) + ' more</div>' : '') : '<div>Nothing found.</div>';
+      $('feFindR').querySelectorAll('[data-k]').forEach((d) => d.onclick = () => { const r = out[+d.dataset.k]; const pos = objPos(r.kind, r.i); st.view.x = pos[0]; st.view.y = pos[1]; selectObj(r.kind, r.i); });
+    };
+    $('feFindQ').oninput = run;
+    $('feDone').onclick = closeSheet;
+  }
+  function statsPanel() {
+    const m = st.map, count = (f) => m.sprites.filter(f).length;
+    const used = new Set(); for (const list of [m.sectors, m.walls, m.sprites]) for (const o of list) if (o.ext) { if (o.ext.txID) used.add(o.ext.txID); if (o.ext.rxID) used.add(o.ext.rxID); }
+    const xs = (l) => l.filter((o) => o.ext).length;
+    openSheet('<h3>Statistics</h3><div class="problems">'
+      + ['Sectors ' + m.sectors.length + ' (x-sectors ' + xs(m.sectors) + ')', 'Walls ' + m.walls.length + ' (x-walls ' + xs(m.walls) + ')', 'Sprites ' + m.sprites.length + ' (x-sprites ' + xs(m.sprites) + ' of 2048)',
+        'Monsters ' + count((s) => s.type >= 200 && s.type < 255), 'Weapons ' + count((s) => s.type >= 40 && s.type <= 50), 'Ammo ' + count((s) => s.type >= 60 && s.type <= 81), 'Health ' + count((s) => s.type >= 107 && s.type <= 111),
+        'Keys ' + count((s) => s.type >= 100 && s.type <= 106), 'Player starts ' + count((s) => s.type === 1) + ', bloodbath starts ' + count((s) => s.type === 2),
+        'Secrets ' + m.sectors.filter((s) => s.ext && s.ext.txID === 2).length, 'Channels in use ' + used.size + '; the first free one is ' + freeChannel()]
+        .map((t) => '<div>' + esc(t) + '</div>').join('') + '</div><div class="btns"><button id="feDone" class="small on">Close</button></div>');
+    $('feDone').onclick = closeSheet;
+  }
+  function toolsPanel() {
+    const fixable = !!(root.MSCheck && root.MSCheck.fix);
+    openSheet('<h3>Tools</h3><div class="btns" style="flex-wrap:wrap">'
+      + '<button id="feTAlign" class="small">Align the textures of all walls</button><button id="feTFind" class="small">Find…</button><button id="feTStats" class="small">Statistics</button>'
+      + (fixable ? '<button id="feTFix" class="small">Repair (wall links, sprite sectors, x-structures…)</button>' : '') + '</div>'
+      + '<p><small>For one sector: select it, then Join, Split, Align or Shade in its panel.</small></p><div class="btns"><button id="feDone" class="small on">Close</button></div>');
+    $('feTAlign').onclick = () => { closeSheet(); alignSectors(st.map.sectors.map((_, i) => i)); };
+    $('feTFind').onclick = findPanel; $('feTStats').onclick = statsPanel;
+    if (fixable) $('feTFix').onclick = () => { snapshot(); const r = root.MSCheck.fix(st.map); closeSheet(); changed(); toast(r.fixed.length ? r.fixed.join('; ') : 'Nothing needed repairing'); };
+    $('feDone').onclick = closeSheet;
+  }
+
   function settingsPanel() {
     const h = st.map.header;
     openSheet('<h3>Map settings</h3>' + field('Darker with distance (visibility)', h, 'visibility', 'num') + field('Parallax type', h, 'parallaxType', 'num')
@@ -803,7 +889,7 @@
     root.View3D.open(copy, $('v3d'), at && at.sector !== undefined ? { at, walk: true } : {});
   }
 
-  root.FullEditor = { open, openFile, restore, close, isOpen: () => !!st, current: () => st && st.map, newMap,
+  root.FullEditor = { open, openFile, restore, close, isOpen: () => !!st, current: () => st && st.map, newMap, toScreen: (x, y) => toScreen(x, y),
     // for tests: where a map point is on the screen, and moving the view
     screenOf: (x, y) => { const r = $('feCv').getBoundingClientRect(), p = toScreen(x, y); return [r.left + p[0], r.top + p[1]]; },
     look: (x, y, scale) => { st.view = { x, y, scale }; draw(); } };

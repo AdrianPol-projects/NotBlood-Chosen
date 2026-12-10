@@ -70,7 +70,7 @@
       walk: opts.walk, at: opts.at, hidden, markers: marker, pointerLock: true, dollhouse: opts.dollhouse || 'back',
       clear: (m) => (m === 'walk' ? (hasSky ? [0.13, 0.15, 0.22] : [0.05, 0.03, 0.035]) : [0.1, 0.07, 0.08]),
       help: (m, textured) => (m === 'walk'
-        ? 'WASD move · mouse: click, then look (Esc frees it) · click or Ctrl: shoot · E use · Space jump · Shift run · M monsters on/off'
+        ? 'WASD move · mouse: click, then look (Esc frees it) · click or Ctrl: shoot · E use · Space jump · Shift run · M monsters' + (opts.onEdit ? ' · look at a floor, ceiling or wall: PgUp/PgDn raise or lower, [ ] texture, T what it is' : '')
         : 'Drag to turn, scroll or pinch to zoom. Walls facing you are left out so you see in; Walk shows everything.') + (textured ? '' : ' · Game files (top right) give the real textures.'),
       spriteFilter: (sp) => sp.statnum !== 10 || isDude(sp),
       onFire: () => fire(),
@@ -79,6 +79,15 @@
         if ((e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyF') && a.mode === 'walk') { fire(); return true; }
         if (e.code === 'Escape' && document.pointerLockElement !== a.canvas) { a.close(); return true; }
         if (game.dead && (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter')) { respawn(); return true; }
+        // editing in 3D (the page decides what it changes): the surface looked at in the room Caleb stands in
+        const act = { PageUp: 'up', PageDown: 'down', BracketLeft: 'prevtex', BracketRight: 'nexttex', KeyT: 'tell' }[e.code];
+        if (act && opts.onEdit && a.mode === 'walk') {
+          const st = a.walker.st;
+          const surface = st.pitch < -0.35 ? 'floor' : st.pitch > 0.35 ? 'ceiling' : 'wall';
+          const r = opts.onEdit({ action: act, surface, sector: st.sector, fine: e.shiftKey, at: { x: st.x, y: st.y, z: st.z, ang: st.ang, sector: st.sector, pitch: st.pitch } }, a);
+          if (typeof r === 'string') a.message(r);
+          return true;
+        }
         return false;
       },
       onFrame: (a, dt) => frame(a, dt),
@@ -221,6 +230,7 @@
       void alive;
     }
     const now = () => performance.now();
+    root.Play.current = api; // for tests and pages driving it
     return Object.assign(api, { setMonsters, game, dudes });
   }
 

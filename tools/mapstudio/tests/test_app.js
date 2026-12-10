@@ -101,6 +101,21 @@ const server = http.createServer((q, s) => {
     assert.ok(/Monsters: off/.test(await p.locator('#overlay .v3d-top').textContent()));
     await p.evaluate(() => document.querySelector('#overlay [data-m=close]').click());
 
+    // the raw editor: split a room along a diagonal, join it back, align its textures
+    p.on('dialog', (d) => d.accept());
+    await p.evaluate(() => MapStudio.load({ mode: 'single', rooms: [{ id: 'a', rect: [0, 0, 8192, 4096], things: [{ thing: 'player start', spot: 'west' }] }] }));
+    await p.click('#bRaw'); await p.waitForTimeout(300);
+    const fcv = await p.locator('#feCv').boundingBox();
+    const ftap = async (x, y) => { const [sx, sy] = await p.evaluate(([x, y]) => FullEditor.toScreen(x, y), [x, y]); await p.mouse.click(fcv.x + sx, fcv.y + sy); await p.waitForTimeout(500); };
+    const secs = () => p.evaluate(() => FullEditor.current().sectors.length);
+    await ftap(1000, 3000); await p.click('#feSplitS'); await ftap(0, 0); await ftap(8192, 4096);
+    assert.strictEqual(await secs(), 2, 'split');
+    await ftap(1000, 3000); await p.click('#feJoin'); await ftap(7000, 500);
+    assert.strictEqual(await secs(), 1, 'joined back');
+    await ftap(1000, 3000); await p.click('#feAlign');
+    assert.strictEqual(await p.evaluate(() => FullEditor.current().walls.map((w) => w.xrepeat).join(',')), '64,32,64,32');
+    await p.evaluate(() => FullEditor.close());
+
     // the one-file build loads too
     const one = path.join(__dirname, '..', 'dist', 'MapStudio.html');
     if (fs.existsSync(one)) {
@@ -111,6 +126,6 @@ const server = http.createServer((q, s) => {
       assert.strictEqual(await q.evaluate(() => document.getElementById('status').textContent), 'OK');
     }
     assert.deepStrictEqual(errs, [], 'page errors');
-    console.log('app ok: tools, undo, links, templates, rename, 3D and walk work in the browser');
+    console.log('app ok: tools, undo, links, templates, rename, 3D, walk and the raw editor work in the browser');
   } finally { await b.close(); server.close(); }
 })().catch((e) => { console.error(e); server.close(); process.exit(1); });

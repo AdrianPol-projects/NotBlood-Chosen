@@ -67,5 +67,28 @@ for (const path of process.argv.slice(2)) {
   const w1 = []; G.problems(map, w1);
   expect(w1.filter((t) => /marker/.test(t)).length === w0.filter((t) => /marker/.test(t)).length, path + ': no markers lost');
 }
+// join and split (XMAPEDIT tools)
+{
+  const j = G.emptyMap();
+  G.addSector(j, rect(0, 0, 4096, 4096));
+  G.addSector(j, rect(4096, 0, 8192, 4096));
+  G.addSector(j, rect(1024, 1024, 2048, 2048)); // a pillar room inside the first
+  j.sprites.push({ x: 6000, y: 2000, z: 0, cstat: 0, picnum: 2522, shade: 0, pal: 0, clipdist: 32, blend: 0, xrepeat: 64, yrepeat: 64, xoffset: 0, yoffset: 0, sectnum: 1, statnum: 0, ang: 0, owner: -1, xvel: 0, yvel: 0, zvel: 0, type: 1, flags: 0, extra: -1 });
+  G.joinSectors(j, 0, 1);
+  expect(j.sectors.length === 2 && G.problems(j).length === 0, 'joining two rooms side by side (' + G.problems(j).join('; ') + ')');
+  expect(G.sectorAt(j, 6000, 2000) === G.sectorAt(j, 500, 500) && j.sprites[0].sectnum === G.sectorAt(j, 500, 500), 'the joined room holds both halves and the sprite');
+  expect(G.loopsOf(j, G.sectorAt(j, 500, 500)).length === 2, 'and keeps the inner room\'s hole');
+  const outer = G.sectorAt(j, 500, 500), lp = G.loopsOf(j, outer)[0];
+  const at = (x, y) => lp.find((k) => j.walls[k].x === x && j.walls[k].y === y);
+  G.splitSector(j, outer, at(4096, 0) === undefined ? lp[0] : lp.find((k) => j.walls[k].x === 8192 && j.walls[k].y === 0), lp.find((k) => j.walls[k].x === 0 && j.walls[k].y === 4096) );
+  expect(G.problems(j).length === 0, 'splitting it again along a diagonal (' + G.problems(j).join('; ') + ')');
+  expect(j.sectors.length === 3 && G.sectorAt(j, 500, 500) !== G.sectorAt(j, 7000, 3000) && G.sectorAt(j, 500, 500) >= 0 && G.sectorAt(j, 7000, 3000) >= 0, 'two halves (' + j.sectors.length + ' sectors)');
+  let bad = ''; try { G.joinSectors(j, 0, 0); } catch (e) { bad = e.message; }
+  expect(bad, 'joining a sector with itself is refused');
+  const r2 = roundTrip(j);
+  expect(r2.sectors.length === 3 && G.problems(r2).length === 0, 'written and read back after join and split');
+  const n = G.alignWalls(j, [0], () => 64);
+  expect(n > 0 && j.walls.every((w) => w.xrepeat >= 1 && w.xrepeat <= 255), 'aligning walls');
+}
 console.log(failed ? failed + ' geometry checks failed' : 'geometry checks passed');
 process.exit(failed ? 1 : 0);

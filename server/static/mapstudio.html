@@ -833,6 +833,101 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
     fromGraph(g);
   }
 
+  // join two sectors that touch into one (XMAPEDIT's "join"): the walls between them go, the first one's
+  // settings stay, the second one's sprites move into it
+  function joinSectors(map, a, b) {
+    if (a === b) throw new Error('pick two different sectors');
+    const g = toGraph(map);
+    const A = g.sectors[a], B = g.sectors[b];
+    if (!A || !B) throw new Error('no such sector');
+    const shared = new Set();
+    for (const l of A.loops) for (const w of l) if (w.other && w.other.sector === B) { shared.add(w); shared.add(w.other); }
+    if (!shared.size) throw new Error('the two sectors don\'t share a wall');
+    const rest = A.loops.flat().concat(B.loops.flat()).filter((w) => !shared.has(w));
+    const starts = new Map();
+    for (const w of rest) { const k = w.f.x + ',' + w.f.y; if (!starts.has(k)) starts.set(k, []); starts.get(k).push(w); }
+    const taken = new Set(rest.filter((w) => !shared.has(w.next)).map((w) => w.next));
+    for (const w of rest) {
+      if (!shared.has(w.next)) continue;
+      const c = (starts.get(w.next.f.x + ',' + w.next.f.y) || []).filter((q) => !taken.has(q));
+      if (!c.length) throw new Error('the sectors can\'t be joined into one outline');
+      w.next = c[0]; taken.add(c[0]);
+    }
+    const loops = [], seen = new Set();
+    for (const w of rest) {
+      if (seen.has(w)) continue;
+      const loop = [];
+      for (let q = w; !seen.has(q); q = q.next) { if (!rest.includes(q)) throw new Error('the joined outline is broken'); seen.add(q); loop.push(q); }
+      loops.push(loop);
+    }
+    // the outer loop first (the biggest)
+    const pts = (l) => l.map((w) => [w.f.x, w.f.y]);
+    loops.sort((p, q) => Math.abs(area2(pts(q))) - Math.abs(area2(pts(p))));
+    for (const l of loops) for (const w of l) w.sector = A;
+    A.loops = loops; A.order = null;
+    for (const p of g.sprites) if (p.sector === B) p.sector = A;
+    g.sectors.splice(g.sectors.indexOf(B), 1);
+    fromGraph(g);
+    return map;
+  }
+
+  // split a sector along a straight line between two of its corners (XMAPEDIT's "split"): w1 and w2 are walls
+  // of the same loop; their first corners are joined by a new two-sided wall. Holes go to the side they are in.
+  function splitSector(map, s, w1, w2) {
+    const g = toGraph(map);
+    const S = g.sectors[s];
+    if (!S) throw new Error('no such sector');
+    const W1 = S.loops.flat().find((o) => o.f === map.walls[w1]), W2 = S.loops.flat().find((o) => o.f === map.walls[w2]);
+    if (!W1 || !W2) throw new Error('both corners must be in this sector');
+    const loop = S.loops.find((l) => l.includes(W1));
+    if (!loop.includes(W2)) throw new Error('both corners must be on the same outline');
+    if (W1 === W2 || W1.next === W2 || W2.next === W1) throw new Error('pick two corners that are not next to each other');
+    const P1 = [W1.f.x, W1.f.y], P2 = [W2.f.x, W2.f.y], mid = [(P1[0] + P2[0]) / 2, (P1[1] + P2[1]) / 2];
+    if (!inside(map, s, mid[0], mid[1])) throw new Error('the line between them goes outside the sector');
+    // the two halves: W1 .. before W2, then the new wall W2->W1; and W2 .. before W1, then W1->W2
+    const chain = (from, to) => { const out = []; for (let q = from; q !== to; q = q.next) out.push(q); return out; };
+    const c1 = chain(W1, W2), c2 = chain(W2, W1);
+    const n1 = { f: { ...W1.f, x: P2[0], y: P2[1], cstat: 0, overpicnum: W1.f.picnum, ext: null, extra: -1, type: 0 }, sector: null };
+    const n2 = { f: { ...W1.f, x: P1[0], y: P1[1], cstat: 0, overpicnum: W1.f.picnum, ext: null, extra: -1, type: 0 }, sector: null };
+    n1.other = n2; n2.other = n1;
+    const S2 = { f: JSON.parse(JSON.stringify(S.f)), loops: [], order: null };
+    if (S2.f.ext) S2.f.ext = Object.assign({}, S.f.ext);
+    const l1 = c1.concat([n1]), l2 = c2.concat([n2]);
+    relink(l1); relink(l2);
+    const holes = S.loops.filter((l) => l !== loop);
+    S.loops = [l1]; S2.loops = [l2]; S.order = null;
+    const poly2 = l2.map((w) => [w.f.x, w.f.y]);
+    for (const h of holes) (pointInPoly([h[0].f.x, h[0].f.y], poly2) ? S2 : S).loops.push(h);
+    for (const l of S.loops) for (const w of l) w.sector = S;
+    for (const l of S2.loops) for (const w of l) w.sector = S2;
+    g.sectors.splice(g.sectors.indexOf(S) + 1, 0, S2);
+    for (const p of g.sprites) if (p.sector === S && pointInPoly([p.f.x, p.f.y], poly2)) p.sector = S2;
+    fromGraph(g);
+    return map;
+  }
+
+  // textures that don't stretch: each wall repeats its tile by its length (16 units a texel, like the
+  // Map Studio compiler), and the panning carries on from the wall before, so a texture runs around a room
+  function alignWalls(map, sectors, tileWidth) {
+    const tw = tileWidth || (() => 64);
+    let n = 0;
+    for (const s of sectors) {
+      for (const loop of loopsOf(map, s) || []) {
+        let u = 0;
+        for (const k of loop) {
+          const w = map.walls[k], w2 = map.walls[w.point2], len = Math.hypot(w2.x - w.x, w2.y - w.y);
+          const width = Math.max(1, tw(w.picnum) || 64);
+          w.xrepeat = Math.max(1, Math.min(255, Math.round(len / 128)));
+          // texels across this wall at that repeat, and where it starts in the tile
+          w.xpanning = Math.round(u) % width & 255;
+          u += w.xrepeat * 8;
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
   function splitWall(map, w, p) {
     const g = toGraph(map);
     const wall = g.sectors.flatMap((s) => s.loops.flat()).find((o) => o.f === map.walls[w]);
@@ -913,7 +1008,7 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
   }
 
   root.MapGeo = { emptyMap, loopsOf, inside, sectorAt, slopeZ, triangulateSector, area2, pointInPoly, toGraph, fromGraph,
-    addSector, deleteSector, deleteSprite, splitWall, moveCorner, deleteCorner, newSectorPlace, problems, DEFAULT_SECTOR, DEFAULT_WALL };
+    addSector, deleteSector, deleteSprite, splitWall, joinSectors, splitSector, alignWalls, moveCorner, deleteCorner, newSectorPlace, problems, DEFAULT_SECTOR, DEFAULT_WALL };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.MapGeo;
 })(typeof window !== 'undefined' ? window : this);
 
@@ -1954,6 +2049,7 @@ void main() {
   <label class="row" style="margin:0"><span>Grid</span><select id="feGrid"><option>16</option><option>64</option><option>128</option><option selected>256</option><option>512</option><option>1024</option></select></label>
   <label class="row" style="margin:0"><span>Links</span><select id="feLinks"><option value="sel">of the selected</option><option value="all">all</option><option value="none">none</option></select></label>
   <button id="feSettings">Map settings</button>
+  <button id="feToolsMenu">Tools (align, find, statistics, repair)</button>
   <button id="feBack">Back to the simple editor</button>
   <input id="feFile" type="file" accept=".map,.MAP" hidden>
 </div>`;
@@ -1979,6 +2075,7 @@ void main() {
     $('feGrid').onchange = (e) => { st.grid = +e.target.value; draw(); };
     $('feLinks').onchange = (e) => { st.links = e.target.value; draw(); };
     $('feSettings').onclick = () => { $('feMenu').classList.remove('open'); settingsPanel(); };
+    $('feToolsMenu').onclick = () => { $('feMenu').classList.remove('open'); toolsPanel(); };
     $('feBack').onclick = () => { $('feMenu').classList.remove('open'); close(); };
     $('feBadge').onclick = checkPanel;
     const cv = $('feCv');
@@ -2352,6 +2449,7 @@ void main() {
   function tap(sx, sy) {
     lastTap = Date.now(); { const r = document.getElementById('feCv').getBoundingClientRect(); lastTapXY = [r.left + sx, r.top + sy]; }
     const m = st.map, p = toMap(sx, sy);
+    if (st.pending) { pendingTap(p); return; }
     if (st.tool === 'select' || st.tool === 'erase') {
       const sp = spriteAt(p);
       if (sp >= 0) {
@@ -2544,9 +2642,13 @@ void main() {
       + bitsField('Ceiling flags (sky, slope, …)', sec, 'ceilingstat', BITS.sectorStat)
       + '<details><summary>More</summary>' + field('Visibility', sec, 'visibility', 'num') + field('Hitag', sec, 'hitag', 'num') + '</details>'
       + extraSection('sector', sec, re) + linksSection('sector', s, sec)
-      + '<div class="btns"><button id="feWalls" class="small">Wall tile for all its walls…</button><button id="feWalkHere" class="small">Walk from here</button><button id="feDelS" class="small">Delete sector</button><button id="feDone" class="small on">Done</button></div>');
+      + '<div class="btns"><button id="feWalls" class="small">Wall tile for all its walls…</button><button id="feJoin" class="small">Join with…</button><button id="feSplitS" class="small">Split…</button><button id="feAlign" class="small">Align its textures</button><button id="feShade" class="small">Shade gradient…</button><button id="feWalkHere" class="small">Walk from here</button><button id="feDelS" class="small">Delete sector</button><button id="feDone" class="small on">Done</button></div>');
     bind();
     $('feWalls').onclick = () => UI().openTiles(st.map.walls[sec.wallptr].picnum, null, (n) => { snapshot(); for (let w = sec.wallptr; w < sec.wallptr + sec.wallnum; w++) st.map.walls[w].picnum = n; changed(); });
+    $('feJoin').onclick = () => { st.pending = { kind: 'join', s }; closeSheet(); toast('Tap the sector to join with sector ' + s); };
+    $('feSplitS').onclick = () => { st.pending = { kind: 'split', s }; closeSheet(); toast('Tap two corners of sector ' + s + ' (the line between them splits it)'); };
+    $('feAlign').onclick = () => alignSectors([s]);
+    $('feShade').onclick = () => { const a = prompt('Shade from (this sector) to (the farthest neighbour), like 0 24', '0 24'); if (!a) return; const [f, t] = a.split(/[\s,]+/).map(Number); if (isNaN(f) || isNaN(t)) return; gradient(s, f, t); };
     $('feWalkHere').onclick = () => { const p = objPos('sector', s); open3d({ x: p[0], y: p[1], sector: s, z: -sec.floorz / Z, ang: 0, pitch: 0 }); };
     $('feDelS').onclick = () => { snapshot(); G().deleteSector(st.map, s); st.sel = null; closeSheet(); changed(); };
     $('feDone').onclick = () => { st.sel = null; closeSheet(); draw(); };
@@ -2659,6 +2761,85 @@ void main() {
     };
     render('');
   }
+  // ---- XMAPEDIT-style tools: join, split, align, gradients, find, statistics ---------------------------------
+  function wallAtCorner(s, c) {
+    if (!c) return -1;
+    const sec = st.map.sectors[s];
+    for (let w = sec.wallptr; w < sec.wallptr + sec.wallnum; w++) if (st.map.walls[w].x === c[0] && st.map.walls[w].y === c[1]) return w;
+    return -1;
+  }
+  function pendingTap(p) {
+    const pd = st.pending, m = st.map;
+    if (pd.kind === 'join') {
+      const s = G().sectorAt(m, p[0], p[1], -1);
+      st.pending = null; hint();
+      if (s < 0) { toast('No sector there'); return; }
+      try { snapshot(); G().joinSectors(m, pd.s, s); toast('Joined into sector ' + Math.min(pd.s, s)); st.sel = null; closeSheet(); changed(); }
+      catch (e) { st.undo.pop(); toast(e.message); }
+      return;
+    }
+    if (pd.kind === 'split') {
+      const w = wallAtCorner(pd.s, cornerAt(p));
+      if (w < 0) { toast('Tap a corner of sector ' + pd.s); return; }
+      if (pd.first === undefined) { pd.first = w; toast('Now the other corner'); draw(); return; }
+      st.pending = null; hint();
+      try { snapshot(); G().splitSector(m, pd.s, pd.first, w); toast('Split in two'); st.sel = null; closeSheet(); changed(); }
+      catch (e) { st.undo.pop(); toast(e.message); }
+    }
+  }
+  const tileW = (n) => { const t = root.GameFiles && root.GameFiles.tile(n); if (t) return t.w; const i = root.MSTileInfo && root.MSTileInfo.info(n); return i ? i.w : 64; };
+  function alignSectors(list) { snapshot(); const n = G().alignWalls(st.map, list, tileW); changed(); toast(n + ' walls aligned'); }
+  // shade from light to dark across the selected sector and its neighbours of the same height (a light gradient)
+  function gradient(s, from, to) {
+    const m = st.map, seen = [s], q = [s];
+    while (q.length && seen.length < 64) { const c = q.shift(), sec = m.sectors[c]; for (let w = sec.wallptr; w < sec.wallptr + sec.wallnum; w++) { const n = m.walls[w].nextsector; if (n >= 0 && !seen.includes(n)) { seen.push(n); q.push(n); } } }
+    snapshot();
+    seen.forEach((c, i) => { const v = Math.round(from + (to - from) * (seen.length > 1 ? i / (seen.length - 1) : 0)), sec = m.sectors[c]; sec.floorshade = sec.ceilingshade = v; for (let w = sec.wallptr; w < sec.wallptr + sec.wallnum; w++) m.walls[w].shade = v; });
+    changed(); toast(seen.length + ' sectors shaded ' + from + ' to ' + to);
+  }
+  function findPanel() {
+    openSheet('<h3>Find</h3><div class="row"><label>Sprite type, tile or channel</label><input id="feFindQ" type="text" placeholder="e.g. 203, zombie, tile 1074, channel 101"></div><div id="feFindR" class="problems"></div><div class="btns"><button id="feDone" class="small on">Close</button></div>');
+    const run = () => {
+      const q = $('feFindQ').value.trim().toLowerCase(), m = st.map, out = [];
+      if (!q) { $('feFindR').innerHTML = ''; return; }
+      const num = +(/\d+/.exec(q) || [NaN])[0];
+      const hit = (kind, i, o, why) => out.push({ kind, i, why });
+      for (const [kind, list] of [['sector', m.sectors], ['wall', m.walls], ['sprite', m.sprites]]) list.forEach((o, i) => {
+        const x = o.ext;
+        if (/channel|tx|rx/.test(q) && x && (x.txID === num || x.rxID === num)) hit(kind, i, o, (x.txID === num ? 'sends' : 'listens') + ' on ' + num);
+        else if (/tile/.test(q) && (o.picnum === num || o.floorpicnum === num || o.ceilingpicnum === num || o.overpicnum === num)) hit(kind, i, o, 'tile ' + num);
+        else if (!/channel|tx|rx|tile/.test(q)) { const name = typeName(kind, o.type).toLowerCase(); if ((num === o.type && !isNaN(num)) || (isNaN(num) && name.includes(q))) hit(kind, i, o, typeName(kind, o.type)); }
+      });
+      $('feFindR').innerHTML = out.length ? out.slice(0, 200).map((r, k) => '<div class="warning" data-k="' + k + '" style="cursor:pointer">' + esc(r.kind + ' ' + r.i + ': ' + r.why) + '</div>').join('') + (out.length > 200 ? '<div>…' + (out.length - 200) + ' more</div>' : '') : '<div>Nothing found.</div>';
+      $('feFindR').querySelectorAll('[data-k]').forEach((d) => d.onclick = () => { const r = out[+d.dataset.k]; const pos = objPos(r.kind, r.i); st.view.x = pos[0]; st.view.y = pos[1]; selectObj(r.kind, r.i); });
+    };
+    $('feFindQ').oninput = run;
+    $('feDone').onclick = closeSheet;
+  }
+  function statsPanel() {
+    const m = st.map, count = (f) => m.sprites.filter(f).length;
+    const used = new Set(); for (const list of [m.sectors, m.walls, m.sprites]) for (const o of list) if (o.ext) { if (o.ext.txID) used.add(o.ext.txID); if (o.ext.rxID) used.add(o.ext.rxID); }
+    const xs = (l) => l.filter((o) => o.ext).length;
+    openSheet('<h3>Statistics</h3><div class="problems">'
+      + ['Sectors ' + m.sectors.length + ' (x-sectors ' + xs(m.sectors) + ')', 'Walls ' + m.walls.length + ' (x-walls ' + xs(m.walls) + ')', 'Sprites ' + m.sprites.length + ' (x-sprites ' + xs(m.sprites) + ' of 2048)',
+        'Monsters ' + count((s) => s.type >= 200 && s.type < 255), 'Weapons ' + count((s) => s.type >= 40 && s.type <= 50), 'Ammo ' + count((s) => s.type >= 60 && s.type <= 81), 'Health ' + count((s) => s.type >= 107 && s.type <= 111),
+        'Keys ' + count((s) => s.type >= 100 && s.type <= 106), 'Player starts ' + count((s) => s.type === 1) + ', bloodbath starts ' + count((s) => s.type === 2),
+        'Secrets ' + m.sectors.filter((s) => s.ext && s.ext.txID === 2).length, 'Channels in use ' + used.size + '; the first free one is ' + freeChannel()]
+        .map((t) => '<div>' + esc(t) + '</div>').join('') + '</div><div class="btns"><button id="feDone" class="small on">Close</button></div>');
+    $('feDone').onclick = closeSheet;
+  }
+  function toolsPanel() {
+    const fixable = !!(root.MSCheck && root.MSCheck.fix);
+    openSheet('<h3>Tools</h3><div class="btns" style="flex-wrap:wrap">'
+      + '<button id="feTAlign" class="small">Align the textures of all walls</button><button id="feTFind" class="small">Find…</button><button id="feTStats" class="small">Statistics</button>'
+      + (fixable ? '<button id="feTFix" class="small">Repair (wall links, sprite sectors, x-structures…)</button>' : '') + '</div>'
+      + '<p><small>For one sector: select it, then Join, Split, Align or Shade in its panel.</small></p><div class="btns"><button id="feDone" class="small on">Close</button></div>');
+    $('feTAlign').onclick = () => { closeSheet(); alignSectors(st.map.sectors.map((_, i) => i)); };
+    $('feTFind').onclick = findPanel; $('feTStats').onclick = statsPanel;
+    if (fixable) $('feTFix').onclick = () => { snapshot(); const r = root.MSCheck.fix(st.map); closeSheet(); changed(); toast(r.fixed.length ? r.fixed.join('; ') : 'Nothing needed repairing'); };
+    $('feDone').onclick = closeSheet;
+  }
+
   function settingsPanel() {
     const h = st.map.header;
     openSheet('<h3>Map settings</h3>' + field('Darker with distance (visibility)', h, 'visibility', 'num') + field('Parallax type', h, 'parallaxType', 'num')
@@ -2683,7 +2864,7 @@ void main() {
     root.View3D.open(copy, $('v3d'), at && at.sector !== undefined ? { at, walk: true } : {});
   }
 
-  root.FullEditor = { open, openFile, restore, close, isOpen: () => !!st, current: () => st && st.map, newMap,
+  root.FullEditor = { open, openFile, restore, close, isOpen: () => !!st, current: () => st && st.map, newMap, toScreen: (x, y) => toScreen(x, y),
     // for tests: where a map point is on the screen, and moving the view
     screenOf: (x, y) => { const r = $('feCv').getBoundingClientRect(), p = toScreen(x, y); return [r.left + p[0], r.top + p[1]]; },
     look: (x, y, scale) => { st.view = { x, y, scale }; draw(); } };
@@ -6634,7 +6815,7 @@ window.MSExamples = {"demo":{"name":"demo","title":"Map Studio demo","mode":"sin
       walk: opts.walk, at: opts.at, hidden, markers: marker, pointerLock: true, dollhouse: opts.dollhouse || 'back',
       clear: (m) => (m === 'walk' ? (hasSky ? [0.13, 0.15, 0.22] : [0.05, 0.03, 0.035]) : [0.1, 0.07, 0.08]),
       help: (m, textured) => (m === 'walk'
-        ? 'WASD move · mouse: click, then look (Esc frees it) · click or Ctrl: shoot · E use · Space jump · Shift run · M monsters on/off'
+        ? 'WASD move · mouse: click, then look (Esc frees it) · click or Ctrl: shoot · E use · Space jump · Shift run · M monsters' + (opts.onEdit ? ' · look at a floor, ceiling or wall: PgUp/PgDn raise or lower, [ ] texture, T what it is' : '')
         : 'Drag to turn, scroll or pinch to zoom. Walls facing you are left out so you see in; Walk shows everything.') + (textured ? '' : ' · Game files (top right) give the real textures.'),
       spriteFilter: (sp) => sp.statnum !== 10 || isDude(sp),
       onFire: () => fire(),
@@ -6643,6 +6824,15 @@ window.MSExamples = {"demo":{"name":"demo","title":"Map Studio demo","mode":"sin
         if ((e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyF') && a.mode === 'walk') { fire(); return true; }
         if (e.code === 'Escape' && document.pointerLockElement !== a.canvas) { a.close(); return true; }
         if (game.dead && (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter')) { respawn(); return true; }
+        // editing in 3D (the page decides what it changes): the surface looked at in the room Caleb stands in
+        const act = { PageUp: 'up', PageDown: 'down', BracketLeft: 'prevtex', BracketRight: 'nexttex', KeyT: 'tell' }[e.code];
+        if (act && opts.onEdit && a.mode === 'walk') {
+          const st = a.walker.st;
+          const surface = st.pitch < -0.35 ? 'floor' : st.pitch > 0.35 ? 'ceiling' : 'wall';
+          const r = opts.onEdit({ action: act, surface, sector: st.sector, fine: e.shiftKey, at: { x: st.x, y: st.y, z: st.z, ang: st.ang, sector: st.sector, pitch: st.pitch } }, a);
+          if (typeof r === 'string') a.message(r);
+          return true;
+        }
         return false;
       },
       onFrame: (a, dt) => frame(a, dt),
@@ -6785,6 +6975,7 @@ window.MSExamples = {"demo":{"name":"demo","title":"Map Studio demo","mode":"sin
       void alive;
     }
     const now = () => performance.now();
+    root.Play.current = api; // for tests and pages driving it
     return Object.assign(api, { setMonsters, game, dudes });
   }
 
@@ -7916,15 +8107,67 @@ window.MSExamples = {"demo":{"name":"demo","title":"Map Studio demo","mode":"sin
     if (!st.res || !(st.res.map || st.res.partial)) { toast('Nothing to show yet'); return null; }
     return MF.parseMap(MF.writeMap(st.res.map || st.res.partial));
   }
+  // editing from inside the walk: the room Caleb stands in, its floor, ceiling or walls
+  function edit3d(q, api) {
+    const sec = st.imap && st.imap.sectors[q.sector];
+    const own = sec && sec.owner;
+    if (!own) return 'Nothing here';
+    const room = own.stepOf || own;
+    const at = topPath(room.conn ? room.conn.at : room.at);
+    if (!at) return 'Nothing to change here';
+    if (at.startsWith('use[')) return `This is part of the template "${getAt(at.split('.')[0]).id || autoUseId(at.split('.')[0])}": change its options in the editor`;
+    if (room.conn) return `This is ${room.conn.type} "${room.conn.id}": change it in the editor`;
+    const o = getAt(at);
+    if (!o) return 'Nothing to change here';
+    const texKey = q.surface === 'wall' ? 'wall' : q.surface;
+    const tileNow = q.surface === 'floor' ? st.imap.sectors[q.sector].floorpicnum : q.surface === 'ceiling' ? st.imap.sectors[q.sector].ceilingpicnum : room.tex.wall;
+    const name = room.id && room.id[0] !== '#' ? room.id : at;
+    if (q.action === 'tell') {
+      const tn = T.nameOf ? T.nameOf(tileNow) : null;
+      return `${name}: ${q.surface} ${tn || ''} (tile ${tileNow}) · floor ${room.floor} · ceiling ${room.sky ? 'sky' : room.ceil}`;
+    }
+    let msg = '';
+    const step = q.fine ? 16 : 128;
+    edit(() => {
+      const r = getAt(at);
+      if (q.action === 'up' || q.action === 'down') {
+        const d = q.action === 'up' ? step : -step;
+        if (q.surface === 'ceiling') {
+          if (room.sky) { msg = 'It is open sky'; return; }
+          if (r.height !== undefined) r.height += d; else if (r.ceiling !== undefined) r.ceiling += d; else r.height = room.ceil - room.floor + d;
+          msg = `${name}: ceiling ${room.ceil + d}`;
+        } else {
+          if (r.floor !== undefined) r.floor += d; else if (r.raise !== undefined) r.raise += d; else if (r.sink !== undefined) r.sink -= d; else if (room.parent) r.raise = d; else r.floor = room.floor + d;
+          if (q.surface === 'wall') msg = `${name}: floor ${room.floor + d} (look up or down for floor and ceiling)`; else msg = `${name}: floor ${room.floor + d}`;
+        }
+      } else {
+        // the next texture of the same kind
+        const cur = T.LIST.findIndex((e) => e[1] === tileNow);
+        const cat = cur >= 0 ? T.LIST[cur][2] : null;
+        const list = T.LIST.filter((e) => !cat || e[2] === cat).filter((e) => !(T.SEETHROUGH && T.SEETHROUGH.has(e[1])));
+        let i = list.findIndex((e) => e[1] === tileNow);
+        i = (i + (q.action === 'nexttex' ? 1 : -1) + list.length) % list.length;
+        const t = Object.assign({}, r.tex || {}); t[texKey] = list[i][0]; r.tex = t;
+        delete r[texKey + '_tex'];
+        msg = `${name}: ${q.surface} ${list[i][0]} (${list[i][3]})`;
+      }
+    }, true);
+    if (!msg) return 'No change';
+    // build it again and carry on from the same place
+    if (st.res && (st.res.map || st.res.partial)) { api.close(); openWalk({ state: q.at, after: msg }); }
+    return msg;
+  }
   function openWalk(o) {
     const map = playableMap(); if (!map) return;
     let at;
+    if (o && o.state) at = o.state;
     if (o && o.at) {
       const s = GEO.sectorAt(map, o.at[0], o.at[1], -1);
       if (s < 0) { toast('That is inside a wall'); return; }
       at = { x: o.at[0], y: o.at[1], z: -GEO.slopeZ(map, s, o.at[0], o.at[1], false) / 16, ang: -Math.PI / 2, sector: s };
     }
-    window.Play.open(map, $('overlay'), { walk: true, at, monsters: st.monsters, onMonsters: (on) => { st.monsters = on; $('cMonsters').checked = on; } });
+    const api = window.Play.open(map, $('overlay'), { walk: true, at, monsters: st.monsters, onEdit: edit3d, onMonsters: (on) => { st.monsters = on; $('cMonsters').checked = on; } });
+    if (o && o.state) { api.walker.st.pitch = o.state.pitch || 0; if (o.after) api.message(o.after); }
   }
   function open3d() { const map = playableMap(); if (map) window.Play.open(map, $('overlay'), { walk: false, monsters: st.monsters }); }
   $('b3d').onclick = () => open3d();

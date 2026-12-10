@@ -1121,15 +1121,67 @@
     if (!st.res || !(st.res.map || st.res.partial)) { toast('Nothing to show yet'); return null; }
     return MF.parseMap(MF.writeMap(st.res.map || st.res.partial));
   }
+  // editing from inside the walk: the room Caleb stands in, its floor, ceiling or walls
+  function edit3d(q, api) {
+    const sec = st.imap && st.imap.sectors[q.sector];
+    const own = sec && sec.owner;
+    if (!own) return 'Nothing here';
+    const room = own.stepOf || own;
+    const at = topPath(room.conn ? room.conn.at : room.at);
+    if (!at) return 'Nothing to change here';
+    if (at.startsWith('use[')) return `This is part of the template "${getAt(at.split('.')[0]).id || autoUseId(at.split('.')[0])}": change its options in the editor`;
+    if (room.conn) return `This is ${room.conn.type} "${room.conn.id}": change it in the editor`;
+    const o = getAt(at);
+    if (!o) return 'Nothing to change here';
+    const texKey = q.surface === 'wall' ? 'wall' : q.surface;
+    const tileNow = q.surface === 'floor' ? st.imap.sectors[q.sector].floorpicnum : q.surface === 'ceiling' ? st.imap.sectors[q.sector].ceilingpicnum : room.tex.wall;
+    const name = room.id && room.id[0] !== '#' ? room.id : at;
+    if (q.action === 'tell') {
+      const tn = T.nameOf ? T.nameOf(tileNow) : null;
+      return `${name}: ${q.surface} ${tn || ''} (tile ${tileNow}) · floor ${room.floor} · ceiling ${room.sky ? 'sky' : room.ceil}`;
+    }
+    let msg = '';
+    const step = q.fine ? 16 : 128;
+    edit(() => {
+      const r = getAt(at);
+      if (q.action === 'up' || q.action === 'down') {
+        const d = q.action === 'up' ? step : -step;
+        if (q.surface === 'ceiling') {
+          if (room.sky) { msg = 'It is open sky'; return; }
+          if (r.height !== undefined) r.height += d; else if (r.ceiling !== undefined) r.ceiling += d; else r.height = room.ceil - room.floor + d;
+          msg = `${name}: ceiling ${room.ceil + d}`;
+        } else {
+          if (r.floor !== undefined) r.floor += d; else if (r.raise !== undefined) r.raise += d; else if (r.sink !== undefined) r.sink -= d; else if (room.parent) r.raise = d; else r.floor = room.floor + d;
+          if (q.surface === 'wall') msg = `${name}: floor ${room.floor + d} (look up or down for floor and ceiling)`; else msg = `${name}: floor ${room.floor + d}`;
+        }
+      } else {
+        // the next texture of the same kind
+        const cur = T.LIST.findIndex((e) => e[1] === tileNow);
+        const cat = cur >= 0 ? T.LIST[cur][2] : null;
+        const list = T.LIST.filter((e) => !cat || e[2] === cat).filter((e) => !(T.SEETHROUGH && T.SEETHROUGH.has(e[1])));
+        let i = list.findIndex((e) => e[1] === tileNow);
+        i = (i + (q.action === 'nexttex' ? 1 : -1) + list.length) % list.length;
+        const t = Object.assign({}, r.tex || {}); t[texKey] = list[i][0]; r.tex = t;
+        delete r[texKey + '_tex'];
+        msg = `${name}: ${q.surface} ${list[i][0]} (${list[i][3]})`;
+      }
+    }, true);
+    if (!msg) return 'No change';
+    // build it again and carry on from the same place
+    if (st.res && (st.res.map || st.res.partial)) { api.close(); openWalk({ state: q.at, after: msg }); }
+    return msg;
+  }
   function openWalk(o) {
     const map = playableMap(); if (!map) return;
     let at;
+    if (o && o.state) at = o.state;
     if (o && o.at) {
       const s = GEO.sectorAt(map, o.at[0], o.at[1], -1);
       if (s < 0) { toast('That is inside a wall'); return; }
       at = { x: o.at[0], y: o.at[1], z: -GEO.slopeZ(map, s, o.at[0], o.at[1], false) / 16, ang: -Math.PI / 2, sector: s };
     }
-    window.Play.open(map, $('overlay'), { walk: true, at, monsters: st.monsters, onMonsters: (on) => { st.monsters = on; $('cMonsters').checked = on; } });
+    const api = window.Play.open(map, $('overlay'), { walk: true, at, monsters: st.monsters, onEdit: edit3d, onMonsters: (on) => { st.monsters = on; $('cMonsters').checked = on; } });
+    if (o && o.state) { api.walker.st.pitch = o.state.pitch || 0; if (o.after) api.message(o.after); }
   }
   function open3d() { const map = playableMap(); if (map) window.Play.open(map, $('overlay'), { walk: false, monsters: st.monsters }); }
   $('b3d').onclick = () => open3d();

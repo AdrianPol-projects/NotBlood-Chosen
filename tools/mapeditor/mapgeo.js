@@ -359,6 +359,101 @@
     fromGraph(g);
   }
 
+  // join two sectors that touch into one (XMAPEDIT's "join"): the walls between them go, the first one's
+  // settings stay, the second one's sprites move into it
+  function joinSectors(map, a, b) {
+    if (a === b) throw new Error('pick two different sectors');
+    const g = toGraph(map);
+    const A = g.sectors[a], B = g.sectors[b];
+    if (!A || !B) throw new Error('no such sector');
+    const shared = new Set();
+    for (const l of A.loops) for (const w of l) if (w.other && w.other.sector === B) { shared.add(w); shared.add(w.other); }
+    if (!shared.size) throw new Error('the two sectors don\'t share a wall');
+    const rest = A.loops.flat().concat(B.loops.flat()).filter((w) => !shared.has(w));
+    const starts = new Map();
+    for (const w of rest) { const k = w.f.x + ',' + w.f.y; if (!starts.has(k)) starts.set(k, []); starts.get(k).push(w); }
+    const taken = new Set(rest.filter((w) => !shared.has(w.next)).map((w) => w.next));
+    for (const w of rest) {
+      if (!shared.has(w.next)) continue;
+      const c = (starts.get(w.next.f.x + ',' + w.next.f.y) || []).filter((q) => !taken.has(q));
+      if (!c.length) throw new Error('the sectors can\'t be joined into one outline');
+      w.next = c[0]; taken.add(c[0]);
+    }
+    const loops = [], seen = new Set();
+    for (const w of rest) {
+      if (seen.has(w)) continue;
+      const loop = [];
+      for (let q = w; !seen.has(q); q = q.next) { if (!rest.includes(q)) throw new Error('the joined outline is broken'); seen.add(q); loop.push(q); }
+      loops.push(loop);
+    }
+    // the outer loop first (the biggest)
+    const pts = (l) => l.map((w) => [w.f.x, w.f.y]);
+    loops.sort((p, q) => Math.abs(area2(pts(q))) - Math.abs(area2(pts(p))));
+    for (const l of loops) for (const w of l) w.sector = A;
+    A.loops = loops; A.order = null;
+    for (const p of g.sprites) if (p.sector === B) p.sector = A;
+    g.sectors.splice(g.sectors.indexOf(B), 1);
+    fromGraph(g);
+    return map;
+  }
+
+  // split a sector along a straight line between two of its corners (XMAPEDIT's "split"): w1 and w2 are walls
+  // of the same loop; their first corners are joined by a new two-sided wall. Holes go to the side they are in.
+  function splitSector(map, s, w1, w2) {
+    const g = toGraph(map);
+    const S = g.sectors[s];
+    if (!S) throw new Error('no such sector');
+    const W1 = S.loops.flat().find((o) => o.f === map.walls[w1]), W2 = S.loops.flat().find((o) => o.f === map.walls[w2]);
+    if (!W1 || !W2) throw new Error('both corners must be in this sector');
+    const loop = S.loops.find((l) => l.includes(W1));
+    if (!loop.includes(W2)) throw new Error('both corners must be on the same outline');
+    if (W1 === W2 || W1.next === W2 || W2.next === W1) throw new Error('pick two corners that are not next to each other');
+    const P1 = [W1.f.x, W1.f.y], P2 = [W2.f.x, W2.f.y], mid = [(P1[0] + P2[0]) / 2, (P1[1] + P2[1]) / 2];
+    if (!inside(map, s, mid[0], mid[1])) throw new Error('the line between them goes outside the sector');
+    // the two halves: W1 .. before W2, then the new wall W2->W1; and W2 .. before W1, then W1->W2
+    const chain = (from, to) => { const out = []; for (let q = from; q !== to; q = q.next) out.push(q); return out; };
+    const c1 = chain(W1, W2), c2 = chain(W2, W1);
+    const n1 = { f: { ...W1.f, x: P2[0], y: P2[1], cstat: 0, overpicnum: W1.f.picnum, ext: null, extra: -1, type: 0 }, sector: null };
+    const n2 = { f: { ...W1.f, x: P1[0], y: P1[1], cstat: 0, overpicnum: W1.f.picnum, ext: null, extra: -1, type: 0 }, sector: null };
+    n1.other = n2; n2.other = n1;
+    const S2 = { f: JSON.parse(JSON.stringify(S.f)), loops: [], order: null };
+    if (S2.f.ext) S2.f.ext = Object.assign({}, S.f.ext);
+    const l1 = c1.concat([n1]), l2 = c2.concat([n2]);
+    relink(l1); relink(l2);
+    const holes = S.loops.filter((l) => l !== loop);
+    S.loops = [l1]; S2.loops = [l2]; S.order = null;
+    const poly2 = l2.map((w) => [w.f.x, w.f.y]);
+    for (const h of holes) (pointInPoly([h[0].f.x, h[0].f.y], poly2) ? S2 : S).loops.push(h);
+    for (const l of S.loops) for (const w of l) w.sector = S;
+    for (const l of S2.loops) for (const w of l) w.sector = S2;
+    g.sectors.splice(g.sectors.indexOf(S) + 1, 0, S2);
+    for (const p of g.sprites) if (p.sector === S && pointInPoly([p.f.x, p.f.y], poly2)) p.sector = S2;
+    fromGraph(g);
+    return map;
+  }
+
+  // textures that don't stretch: each wall repeats its tile by its length (16 units a texel, like the
+  // Map Studio compiler), and the panning carries on from the wall before, so a texture runs around a room
+  function alignWalls(map, sectors, tileWidth) {
+    const tw = tileWidth || (() => 64);
+    let n = 0;
+    for (const s of sectors) {
+      for (const loop of loopsOf(map, s) || []) {
+        let u = 0;
+        for (const k of loop) {
+          const w = map.walls[k], w2 = map.walls[w.point2], len = Math.hypot(w2.x - w.x, w2.y - w.y);
+          const width = Math.max(1, tw(w.picnum) || 64);
+          w.xrepeat = Math.max(1, Math.min(255, Math.round(len / 128)));
+          // texels across this wall at that repeat, and where it starts in the tile
+          w.xpanning = Math.round(u) % width & 255;
+          u += w.xrepeat * 8;
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
   function splitWall(map, w, p) {
     const g = toGraph(map);
     const wall = g.sectors.flatMap((s) => s.loops.flat()).find((o) => o.f === map.walls[w]);
@@ -439,6 +534,6 @@
   }
 
   root.MapGeo = { emptyMap, loopsOf, inside, sectorAt, slopeZ, triangulateSector, area2, pointInPoly, toGraph, fromGraph,
-    addSector, deleteSector, deleteSprite, splitWall, moveCorner, deleteCorner, newSectorPlace, problems, DEFAULT_SECTOR, DEFAULT_WALL };
+    addSector, deleteSector, deleteSprite, splitWall, joinSectors, splitSector, alignWalls, moveCorner, deleteCorner, newSectorPlace, problems, DEFAULT_SECTOR, DEFAULT_WALL };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.MapGeo;
 })(typeof window !== 'undefined' ? window : this);
