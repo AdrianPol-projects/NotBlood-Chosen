@@ -28,6 +28,15 @@
     250: { hp: 10, speed: 14, dmg: 3 }, 251: { hp: 200, speed: 16, dmg: 18 },
   };
   const isDude = (sp) => sp.type >= 200 && sp.type < 255 && sp.statnum !== 10;
+  // their animations (BLOOD.RFF's SEQ files): the first one of each monster (dude.cpp's seqStartID), then
+  // +0 standing, +1 dying, and the walk the AI uses when it chases (ai*.cpp)
+  const SEQ_START = { 201: 4096, 202: 11520, 203: 4352, 204: 4608, 205: 4352, 206: 4864, 207: 5120, 208: 11008, 209: 11264, 210: 5376, 211: 5632, 212: 5888, 213: 6144, 214: 6400, 215: 6656,
+    216: 6912, 217: 7168, 218: 7424, 219: 7680, 220: 7936, 221: 8192, 222: 8448, 223: 8704, 224: 8960, 227: 9728, 228: 9984, 229: 10240, 230: 4096, 244: 4352, 245: 12544, 246: 11520,
+    247: 12800, 248: 13056, 249: 13312, 250: 13568, 251: 10752 };
+  const SEQ_WALK = { 201: 9, 202: 9, 247: 9, 248: 9, 249: 9, 230: 14, 246: 14, 203: 8, 205: 8, 244: 8, 204: 8, 211: 8, 212: 6, 213: 7, 214: 7, 215: 7, 216: 7, 217: 9, 219: 6, 220: 7,
+    221: 6, 222: 6, 223: 6, 224: 6, 227: 7, 228: 7, 229: 8, 245: 6, 250: 6, 251: 8 };
+  const SEQ_IDLE = { 230: 17, 246: 17 };
+  const TICKS = 120; // Blood's clock: 120 ticks a second
 
   // coloured stand-ins without the game's tiles: [r, g, b, width, height]
   function marker(sp) {
@@ -62,7 +71,74 @@
       dudes.push({ i, sp, info: d, hp: (sp.ext && sp.ext.health) || d.hp, awake: false, cool: 0, dz: sp.z - fl, ambush: !!(d.ambush || (sp.ext && sp.ext.dudeAmbush)), deaf: !!(sp.ext && sp.ext.dudeDeaf), walker: null, seenAt: 0 });
     });
     let monsters = opts.monsters !== false;
-    const applyMonsters = () => { for (const d of dudes) { if (!monsters || d.dead) hidden.add(d.i); else hidden.delete(d.i); } };
+    const applyMonsters = () => { for (const d of dudes) { if (!monsters || (d.dead && !seqOf(d, 1))) hidden.add(d.i); else hidden.delete(d.i); } };
+    const GF = () => root.GameFiles;
+    const animated = () => !!(GF() && GF().ready() && GF().seq);
+    function seqOf(d, off) { if (!animated() || SEQ_START[d.sp.type] === undefined) return null; const q = GF().seq(SEQ_START[d.sp.type] + off); return q && q.frames.length ? q : null; }
+    // each monster plays standing, walking or dying; the frame's tile, size and flags go on the sprite
+    function animate() {
+      if (!animated()) return;
+      const t = performance.now();
+      for (const d of dudes) {
+        const want = d.dead ? 1 : d.moving ? (SEQ_WALK[d.sp.type] || 0) : (SEQ_IDLE[d.sp.type] || 0);
+        if (!d.anim || d.anim.off !== want) { const q = seqOf(d, want) || seqOf(d, 0); d.anim = q ? { off: want, q, t0: t } : null; }
+        if (!d.anim) continue;
+        const q = d.anim.q, n = q.frames.length;
+        let fi = Math.floor(((t - d.anim.t0) / 1000) * TICKS / q.ticksPerFrame);
+        fi = d.dead ? Math.min(fi, n - 1) : fi % n;
+        const f = q.frames[fi];
+        d.sp.picnum = f.tile;
+        if (f.xrepeat) d.sp.xrepeat = f.xrepeat;
+        if (f.yrepeat) d.sp.yrepeat = f.yrepeat;
+        d.sp.cstat = (d.sp.cstat & ~(4 | 8)) | (f.xflip ? 4 : 0) | (f.yflip ? 8 : 0);
+      }
+    }
+    // the weapon in Caleb's hands (BLOOD.RFF's QAV files): the shotgun, still (52) and firing both barrels (55),
+    // drawn on a 320x200 screen the way the game's rotatesprite does (tile centre, picanm offsets, z = size)
+    const QAV_IDLE = 52, QAV_FIRE = 55;
+    const tileCanvas = new Map();
+    function tileCv(n) {
+      if (tileCanvas.has(n)) return tileCanvas.get(n);
+      const img = GF().tileImage(n), c = img ? document.createElement('canvas') : null;
+      if (c) { c.width = img.width; c.height = img.height; c.getContext('2d').putImageData(img, 0, 0); }
+      tileCanvas.set(n, c);
+      return c;
+    }
+    let wCv = null, firing = 0, bob = 0;
+    function drawWeapon(dt) {
+      if (!animated() || !GF().qav(QAV_IDLE)) return;
+      if (!wCv) { wCv = document.createElement('canvas'); wCv.className = 'weapon'; wCv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;image-rendering:pixelated'; overlay.insertBefore(wCv, overlay.querySelector('.hud')); }
+      const Wd = overlay.clientWidth, Hd = overlay.clientHeight;
+      if (wCv.width !== Wd || wCv.height !== Hd) { wCv.width = Wd; wCv.height = Hd; }
+      const g = wCv.getContext('2d');
+      g.clearRect(0, 0, Wd, Hd);
+      if (api.mode !== 'walk' || game.dead) return;
+      g.imageSmoothingEnabled = false;
+      const t = performance.now();
+      let q = GF().qav(QAV_IDLE), ticks = 0;
+      if (firing) { const f = GF().qav(QAV_FIRE); ticks = ((t - firing) / 1000) * TICKS; if (f && ticks < f.duration) q = f; else firing = 0; }
+      const fr = q.frames[Math.min(q.frames.length - 1, Math.floor(ticks / q.ticksPerFrame))];
+      // a little sway while walking
+      const moving = Math.hypot(W.st.x - (bob.x || 0), W.st.y - (bob.y || 0)) > 1;
+      bob = { x: W.st.x, y: W.st.y, p: (bob.p || 0) + (moving ? dt / 140 : 0) };
+      const sx = Math.sin(bob.p) * 4, sy = Math.abs(Math.cos(bob.p)) * 4;
+      const sc = Hd / 200, ox = (Wd - 320 * sc) / 2;
+      for (const tl of fr.tiles) {
+        const info = GF().tile(tl.picnum), c = tileCv(tl.picnum);
+        if (!info || !c) continue;
+        const z = (tl.z || 65536) / 65536, pa = info.picanm | 0;
+        let xo = 0, yo = 0;
+        if (!(tl.stat & 16)) { xo = ((pa << 16) >> 24) + (info.w >> 1); yo = ((pa << 8) >> 24) + (info.h >> 1); }
+        const x = 160 + sx + tl.x - xo * z, y = 220 + sy + tl.y - yo * z;
+        g.globalAlpha = tl.stat & 1 ? (tl.stat & 32 ? 0.33 : 0.66) : 1;
+        g.save();
+        g.translate(ox + x * sc, y * sc);
+        if (tl.stat & 4) { g.translate(0, info.h * z * sc); g.scale(1, -1); }
+        g.drawImage(c, 0, 0, info.w * z * sc, info.h * z * sc);
+        g.restore();
+      }
+      g.globalAlpha = 1;
+    }
     applyMonsters();
     const game = { hp: 100, kills: 0, fireCool: 0, dead: false, start: null, healthSeen: new Set() };
 
@@ -138,7 +214,10 @@
       for (const d of dudes) if (!d.dead) d.awake = false;
     }
     function kill(d) {
-      d.dead = true; hidden.add(d.i); game.kills++;
+      d.dead = true; game.kills++;
+      d.anim = null;
+      // with the game's animations the body falls and stays; without them it goes
+      if (!seqOf(d, 1)) hidden.add(d.i);
       // the game sends a dying monster's link (the compiler makes deaths send on "off")
       const x = d.sp.ext;
       if (x) { if (!x.state) x.state = 1; api.triggers.operate({ kind: 'sprite', i: d.i }, 0); }
@@ -146,7 +225,8 @@
     function fire() {
       if (api.mode !== 'walk' || game.dead || game.fireCool > 0) return;
       game.fireCool = 450;
-      flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
+      if (animated() && GF().qav(QAV_FIRE)) { firing = performance.now(); game.fireCool = Math.max(450, GF().qav(QAV_FIRE).duration / TICKS * 1000); }
+      else { flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60); }
       if (!monsters) return;
       const st = W.st, eye = W.eye();
       // the noise wakes monsters that aren't deaf: near ones always, farther ones if they can see Caleb
@@ -189,6 +269,8 @@
       hpEl.textContent = '♥ ' + Math.max(0, Math.round(game.hp));
       const alive = dudes.filter((d) => !d.dead).length;
       killEl.textContent = monsters && dudes.length ? 'kills ' + game.kills + '/' + dudes.length : '';
+      animate();
+      drawWeapon(dt);
       if (!monsters || game.dead) return;
       const eye = W.eye();
       for (const d of dudes) {
@@ -205,6 +287,7 @@
         sp.ang = Math.round(((ang / (Math.PI * 2)) * 2048 + 2048) & 2047);
         // move: walkers that keep to Blood's steps and walls
         const want = info.ranged ? (dist > range * 0.6 ? 1 : 0) : (dist > 520 ? 1 : 0);
+        d.moving = !!(info.speed && want);
         if (info.speed && want) {
           if (!d.walker) {
             const s = sp.sectnum;

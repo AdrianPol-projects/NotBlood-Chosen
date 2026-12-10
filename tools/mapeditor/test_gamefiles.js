@@ -35,6 +35,27 @@ const expect = (c, what) => { if (!c) { failed++; console.log('FAIL: ' + what); 
   expect(r.pal[3] === 12 && r.pal[63] === 255, 'palette read and made 8-bit');
   expect(r.pal.length === 768 && r.pal[5] === ((5 % 64) << 2 | (5 % 64) >> 4), 'palette values');
   expect(r.plu && r.plu[100] === plu[100] && r.plu[16383] === plu[16383], 'shade table read');
+  // animations: a SEQ and a QAV made by hand, laid out as seq.h and qav.h say
+  {
+    const sq = new Uint8Array(16 + 2 * 8), dv = new DataView(sq.buffer);
+    sq.set([0x53, 0x45, 0x51, 0x1a]); dv.setInt16(4, 0x301, true); dv.setInt16(6, 2, true); dv.setInt16(8, 14, true);
+    // frame 0: tile 1170, xrepeat 38, yrepeat 40, shade -8, pal 3, x-flipped; frame 1: tile 4096 + 5 (tile2 = 1)
+    dv.setUint32(16, 1170 | (38 << 16) | (40 << 24), true); dv.setUint32(20, (0xf8) | (3 << 8) | (1 << 19), true);
+    dv.setUint32(24, 5 | (38 << 16) | (38 << 24), true); dv.setUint32(28, 1 << 21, true);
+    G.addAnim('SEQ', 4360, sq);
+    const q = G.seq(4360);
+    expect(q && q.frames.length === 2 && q.ticksPerFrame === 14, 'SEQ header');
+    expect(q.frames[0].tile === 1170 && q.frames[0].xrepeat === 38 && q.frames[0].yrepeat === 40 && q.frames[0].shade === -8 && q.frames[0].pal === 3 && q.frames[0].xflip, 'SEQ frame fields');
+    expect(q.frames[1].tile === 4096 + 5 && !q.frames[1].xflip, 'SEQ tiles past 4095');
+    const qa = new Uint8Array(0x24 + 204), qv = new DataView(qa.buffer);
+    qv.setInt32(8, 1, true); qv.setInt32(0xc, 5, true); qv.setInt32(0x10, 5, true); qv.setInt32(0x14, 160, true); qv.setInt32(0x18, 199, true);
+    const t0 = 0x24 + 12; qv.setInt32(t0, 2629, true); qv.setInt32(t0 + 4, 28, true); qv.setInt32(t0 + 8, -15, true); qv.setInt32(t0 + 12, 65536, true); qv.setInt8(t0 + 20, -4);
+    G.addAnim('QAV', 52, qa);
+    const w = G.qav(52);
+    expect(w && w.frames.length === 1 && w.duration === 5 && w.x === 160 && w.y === 199, 'QAV header');
+    expect(w.frames[0].tiles.length === 1 && w.frames[0].tiles[0].picnum === 2629 && w.frames[0].tiles[0].y === -15 && w.frames[0].tiles[0].shade === -4, 'QAV tiles');
+    expect(G.seqIds().includes(4360) && G.qavIds().includes(52), 'listed');
+  }
   console.log(failed ? failed + ' file checks failed' : 'game file checks passed');
   process.exit(failed ? 1 : 0);
 })();

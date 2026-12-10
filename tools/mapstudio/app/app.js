@@ -762,13 +762,20 @@
     else { const h = (n * 2654435761) >>> 0; g.fillStyle = `hsl(${h % 360} ${25 + (h >> 9) % 30}% 35%)`; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff8'; g.font = '11px system-ui'; g.fillText(n, 3, c.height - 4); }
     return c;
   }
+  // three views: the named textures, every tile of the ART files, and the game's animations (SEQ, QAV)
+  let texMode = 'named';
   function renderTextures() {
     const el = $('pTex');
     if (!el.dataset.ready) {
       el.dataset.ready = 1;
-      el.innerHTML = `<input class="search" id="texQ" placeholder="red brick, wood floor, grass, metal door…"><div class="note" id="texNote"></div><div class="list" id="texList"></div>`;
+      el.innerHTML = `<div class="btns" id="texModes"><button data-m="named" class="on">Textures</button><button data-m="tiles">All tiles</button><button data-m="anims">Animations</button></div>
+        <input class="search" id="texQ" placeholder="red brick, wood floor, grass, metal door…"><div class="note" id="texNote"></div><canvas id="animCv" width="256" height="200" style="display:none;width:100%;background:#000;border-radius:6px;image-rendering:pixelated"></canvas><div class="list" id="texList"></div>`;
       $('texQ').oninput = () => renderTextures();
+      el.querySelectorAll('#texModes button').forEach((b) => b.onclick = () => { texMode = b.dataset.m; el.querySelectorAll('#texModes button').forEach((x) => x.classList.toggle('on', x === b)); $('texQ').value = ''; $('texQ').placeholder = { named: 'red brick, wood floor, grass, metal door…', tiles: 'a tile number or a range: 1200-1300', anims: 'zombie, cultist, 4352, qav 55…' }[texMode]; stopAnim(); renderTextures(); });
     }
+    if (texMode === 'tiles') { renderAllTiles(); return; }
+    if (texMode === 'anims') { renderAnims(); return; }
+    $('animCv').style.display = 'none';
     $('texNote').textContent = (st.texPick ? `Pick a texture for ${st.texPick.what}. ` : '') + (GF && GF.ready() ? '' : 'Load your game files (top right) to see the pictures.');
     const q = $('texQ').value.trim();
     const list = (q ? T.search(q) : T.LIST.map(([name, tile, cat, desc]) => ({ name, tile, cat, desc }))).slice(0, 300);
@@ -779,6 +786,80 @@
       const info = document.createElement('div'); info.innerHTML = `<div class="n">${esc(t.name)} <span class="d">${t.tile}</span></div><div class="d">${esc(t.cat)} · ${esc(t.desc)}</div>`;
       d.appendChild(info);
       d.onclick = () => { if (st.texPick) { const f = st.texPick.set; st.texPick = null; f(t.name); renderTextures(); } else { navigator.clipboard && navigator.clipboard.writeText(t.name); toast(`"${t.name}" copied (tile ${t.tile})`); } };
+      box.appendChild(d);
+    }
+  }
+
+  function renderAllTiles() {
+    const box = $('texList'); box.innerHTML = '';
+    $('animCv').style.display = 'none';
+    if (!(GF && GF.ready())) { $('texNote').textContent = 'Load your game files (top right): this lists every tile in them.'; return; }
+    const q = $('texQ').value.trim(), m = /^(\d+)\s*(?:-\s*(\d+))?$/.exec(q), max = GF.maxTile();
+    let a = m ? +m[1] : 0, b = m ? (m[2] ? +m[2] : a + 199) : 199;
+    b = Math.min(b, a + 399, max);
+    $('texNote').textContent = `Tiles ${a}–${b} of ${max} (type a number or a range). Click one to copy its number.`;
+    const grid = document.createElement('div'); grid.style.cssText = 'display:grid;grid-template-columns:repeat(4,1fr);gap:4px';
+    for (let n = a; n <= b; n++) {
+      const t = GF.tile(n); if (!t) continue;
+      const d = document.createElement('div'); d.className = 'item'; d.style.cssText = 'padding:3px;text-align:center';
+      const c = texSwatch(n, 56); c.style.cssText = 'width:100%;aspect-ratio:1;image-rendering:pixelated'; d.appendChild(c);
+      const l = document.createElement('div'); l.className = 'd'; l.textContent = `${n} · ${t.w}×${t.h}`; d.appendChild(l);
+      d.title = (T.nameOf(n) !== String(n) ? T.nameOf(n) + ' · ' : '') + `tile ${n}, ${t.w}×${t.h}` + (((t.picanm >>> 28) & 7) ? `, ${((t.picanm >>> 28) & 7) === 1 ? 5 : 8} directions` : '') + ((t.picanm & 63) ? `, ${(t.picanm & 63) + 1} frames` : '');
+      d.onclick = () => { if (st.texPick) { const f = st.texPick.set; st.texPick = null; f(String(n)); } else { navigator.clipboard && navigator.clipboard.writeText(String(n)); toast(`tile ${n} copied`); } };
+      grid.appendChild(d);
+    }
+    box.appendChild(grid);
+  }
+  // animations: a monster's SEQs by name, or any SEQ / QAV by number; click plays it above
+  const SEQ_NAMES = { 4096: 'tommy cultist', 11520: 'shotgun cultist', 4352: 'axe zombie', 4608: 'butcher', 4864: 'gargoyle', 5120: 'stone gargoyle', 11008: 'flesh statue', 11264: 'stone statue', 5376: 'phantasm', 5632: 'hell hound', 5888: 'hand', 6144: 'brown spider', 6400: 'red spider', 6656: 'black spider', 6912: 'mother spider', 7168: 'gill beast', 7424: 'eel', 7680: 'bat', 7936: 'rat', 8192: 'green pod', 8448: 'green tentacle', 8704: 'fire pod', 8960: 'fire tentacle', 9728: 'cerberus', 9984: 'cerberus (one head)', 10240: 'tchernobog', 12544: 'innocent', 12800: 'tesla cultist', 13056: 'tnt cultist', 13312: 'beast cultist', 13568: 'tiny caleb', 10752: 'beast' };
+  const QAV_NAMES = { 1: 'pitchfork', 42: 'flare gun', 50: 'shotgun up', 51: 'shotgun (empty)', 52: 'shotgun', 53: 'shotgun (one barrel)', 54: 'shotgun fire one', 55: 'shotgun fire both', 60: 'shotgun (akimbo)', 65: 'tommy gun', 70: 'tommy gun (akimbo)', 75: 'tesla', 90: 'napalm', 94: 'voodoo', 101: 'life leech', 112: 'spray can', 27: 'dynamite', 9: 'pitchfork idle' };
+  const seqName = (id) => { let best = null; for (const k of Object.keys(SEQ_NAMES)) if (+k <= id && id < +k + 32 && (!best || +k > best)) best = +k; return best !== null ? `${SEQ_NAMES[best]} +${id - best}` : ''; };
+  let animStop = null;
+  function stopAnim() { if (animStop) { animStop(); animStop = null; } }
+  function playAnim(kind, id) {
+    stopAnim();
+    const cv = $('animCv'); cv.style.display = 'block';
+    const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+    const cache = new Map(), tcv = (n) => { if (!cache.has(n)) { const img = GF.tileImage(n); let c = null; if (img) { c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').putImageData(img, 0, 0); } cache.set(n, c); } return cache.get(n); };
+    const t0 = performance.now(); let raf = 0, alive = true;
+    const step = () => {
+      if (!alive) return;
+      const ticks = ((performance.now() - t0) / 1000) * 120;
+      g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height);
+      g.fillStyle = '#888'; g.font = '11px system-ui';
+      if (kind === 'SEQ') {
+        const q = GF.seq(id); if (!q) return;
+        const fi = Math.floor(ticks / q.ticksPerFrame) % q.frames.length, f = q.frames[fi], c = tcv(f.tile), t = GF.tile(f.tile);
+        if (c && t) { const sc = Math.min(3, 170 / Math.max(t.w, t.h)); g.save(); g.translate(cv.width / 2, cv.height - 14); if (f.xflip) g.scale(-1, 1); g.drawImage(c, -t.w * sc / 2, -t.h * sc, t.w * sc, t.h * sc); g.restore(); }
+        g.fillText(`SEQ ${id} · frame ${fi + 1}/${q.frames.length} · tile ${f.tile} · ${q.ticksPerFrame} ticks${f.trigger ? ' · trigger' : ''}`, 6, 12);
+      } else {
+        const q = GF.qav(id); if (!q) return;
+        const len = Math.max(q.duration, q.frames.length * q.ticksPerFrame), fi = Math.min(q.frames.length - 1, Math.floor((ticks % len) / q.ticksPerFrame)), fr = q.frames[fi], sc = cv.height / 200, ox = (cv.width - 320 * sc) / 2;
+        for (const tl of fr.tiles) {
+          const t = GF.tile(tl.picnum), c = tcv(tl.picnum); if (!t || !c) continue;
+          const z = (tl.z || 65536) / 65536, pa = t.picanm | 0, xo = tl.stat & 16 ? 0 : ((pa << 16) >> 24) + (t.w >> 1), yo = tl.stat & 16 ? 0 : ((pa << 8) >> 24) + (t.h >> 1);
+          g.globalAlpha = tl.stat & 1 ? 0.66 : 1;
+          g.drawImage(c, ox + (160 + tl.x - xo * z) * sc, (220 - 20 + tl.y - yo * z) * sc, t.w * z * sc, t.h * z * sc);
+        }
+        g.globalAlpha = 1; g.fillText(`QAV ${id} · frame ${fi + 1}/${q.frames.length}`, 6, 12);
+      }
+      raf = requestAnimationFrame(step);
+    };
+    step();
+    animStop = () => { alive = false; cancelAnimationFrame(raf); };
+  }
+  function renderAnims() {
+    const box = $('texList'); box.innerHTML = '';
+    if (!(GF && GF.ready() && GF.seqIds && GF.seqIds().length)) { $('animCv').style.display = 'none'; $('texNote').textContent = 'Load your game files (BLOOD.RFF and the ART files, top right) to see the animations.'; return; }
+    const q = $('texQ').value.trim().toLowerCase();
+    const items = [];
+    for (const id of GF.seqIds()) items.push(['SEQ', id, seqName(id)]);
+    for (const id of GF.qavIds()) items.push(['QAV', id, QAV_NAMES[id] || '']);
+    const hit = items.filter(([k, id, n]) => !q || (k + ' ' + id + ' ' + n).toLowerCase().includes(q.replace(/^qav\s*/, 'qav ').replace(/^seq\s*/, 'seq ')) || String(id) === q);
+    $('texNote').textContent = `${GF.seqIds().length} SEQ (monsters, things, effects) and ${GF.qavIds().length} QAV (weapons in Caleb's hands). Click one to play it.`;
+    for (const [k, id, n] of hit.slice(0, 300)) {
+      const d = document.createElement('div'); d.className = 'item'; d.innerHTML = `<span class="n">${k} ${id}</span> <span class="d">${esc(n)}${k === 'SEQ' && GF.seq(id) ? ' · ' + GF.seq(id).frames.length + ' frames' : k === 'QAV' && GF.qav(id) ? ' · ' + GF.qav(id).frames.length + ' frames' : ''}</span>`;
+      d.onclick = () => { box.querySelectorAll('.item.on').forEach((x) => x.classList.remove('on')); d.classList.add('on'); playAnim(k, id); };
       box.appendChild(d);
     }
   }

@@ -49,6 +49,21 @@
   // sprites only the editor shows: markers, generators, sound sources
   const editorOnly = (sp) => (sp.type >= 1 && sp.type <= 19) || (sp.type >= 700 && sp.type < 800) || (sp.cstat & 0x8000) || sp.statnum >= 1024;
 
+  // Blood's view directions (view.cpp, after the sprites are sorted): a tile whose picanm "extra" is 1 has 5
+  // views (the other 3 mirrored), 2 has 8; the view is picked from where the viewer is, turned by the angle
+  const OCTANTS = [5, 6, 2, 1, 4, 7, 3, 0];
+  function viewTile(sp, eye) {
+    const t = G() && G().tile(sp.picnum), kind = t ? ((t.picanm >>> 28) & 7) : 0;
+    if (kind !== 1 && kind !== 2) return [sp.picnum, !!(sp.cstat & 4)];
+    const dx = eye[0] - sp.x, dy = eye[2] - sp.y, a = ((128 - sp.ang) / 2048) * Math.PI * 2;
+    const rx = dx * Math.cos(a) - dy * Math.sin(a), ry = dx * Math.sin(a) + dy * Math.cos(a);
+    let oct = OCTANTS[7 - (rx < 0 ? 1 : 0) - (ry < 0 ? 2 : 0) - (Math.abs(rx) - Math.abs(ry) < 0 ? 4 : 0)], flip = !!(sp.cstat & 4);
+    if (kind === 1) { if (oct > 4) { oct = 8 - oct; flip = true; } else flip = false; }
+    let pic = sp.picnum;
+    for (let k = 0; k < oct; k++) { const q = G().tile(pic); pic += ((q ? q.picanm : 0) & 63) + 1; }
+    return [pic, flip];
+  }
+
   // ---- the level as triangles ------------------------------------------------------------------------
   // world: X = map x, Y = height up (map units), Z = map y. uv in tile pixels.
   function buildMesh(map, opts) {
@@ -647,10 +662,12 @@ void main() {
         if ((sp.cstat & 48) || editorOnly(sp) || hidden.has(i)) return;
         if (options.spriteFilter && !options.spriteFilter(sp, i)) return;
         if (!textured) { markerQuad(out, sp, eye); return; }
-        const t = G().tile(sp.picnum);
+        // the frame for where the viewer stands (monsters and many things have 5 or 8 directions)
+        const [pic, flipX] = viewTile(sp, eye);
+        const t = G().tile(pic);
         if (!t) return;
         const w = t.w * sp.xrepeat / 4, h = t.h * sp.yrepeat / 4;
-        const pan = G().tile(sp.picnum).picanm || 0;
+        const pan = t.picanm || 0;
         const xo = ((pan >> 8) << 24 >> 24) + sp.xoffset, yo = ((pan >> 16) << 24 >> 24) + sp.yoffset;
         const dx = eye[0] - sp.x, dz = eye[2] - sp.y, l = Math.hypot(dx, dz) || 1;
         const rx = -dz / l, rz = dx / l, sx = sp.xrepeat / 4, sy = sp.yrepeat / 4;
@@ -663,9 +680,9 @@ void main() {
           if (y0 < fl + 64) y0 = fl + yo * sy;
         }
         const y1 = y0 + h;
-        let b = out.get(sp.picnum);
-        if (!b) out.set(sp.picnum, b = { pic: sp.picnum, see: true, pos: [], uv: [], col: [], shade: [] });
-        const fu = (sp.cstat & 4) ? [t.w - 0.01, 0] : [0, t.w - 0.01], fv = (sp.cstat & 8) ? [0, t.h - 0.01] : [t.h - 0.01, 0];
+        let b = out.get(pic);
+        if (!b) out.set(pic, b = { pic, see: true, pos: [], uv: [], col: [], shade: [] });
+        const fu = flipX ? [t.w - 0.01, 0] : [0, t.w - 0.01], fv = (sp.cstat & 8) ? [0, t.h - 0.01] : [t.h - 0.01, 0];
         const q = [[cx - rx * w / 2, y0, cz - rz * w / 2, fu[0], fv[0]], [cx + rx * w / 2, y0, cz + rz * w / 2, fu[1], fv[0]], [cx + rx * w / 2, y1, cz + rz * w / 2, fu[1], fv[1]], [cx - rx * w / 2, y1, cz - rz * w / 2, fu[0], fv[1]]];
         for (const k of [0, 1, 2, 0, 2, 3]) { const v = q[k]; b.pos.push(v[0], v[1], v[2]); b.uv.push(v[3], v[4]); b.col.push(1, 1, 1); b.shade.push(sp.shade); }
       });
@@ -778,5 +795,5 @@ void main() {
     return api;
   }
 
-  root.View3D = { open, buildMesh, Walker, Triggers, wallSectors, PLAYER };
+  root.View3D = { open, buildMesh, Walker, Triggers, wallSectors, PLAYER, viewTile };
 })(typeof window !== 'undefined' ? window : this);
