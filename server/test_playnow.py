@@ -32,6 +32,24 @@ async def main():
         async with s.get(URL + "/playnow/blood.zip") as r:
             assert r.status == 200 and await r.read() == data
             assert "private" in r.headers["Cache-Control"], r.headers
+    # /files/: the password, then straight into the game
+    game = "/play/?import=/playnow/blood.zip"
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as s:
+        async with s.get(URL + "/files", allow_redirects=False) as r:
+            assert r.status == 302 and r.headers["Location"] == "/files/"
+        async with s.get(URL + "/files/") as r:
+            t = await r.text()
+            assert r.status == 200 and 'name="password"' in t and 'action="/files/"' in t
+        async with s.post(URL + "/files/", data={"password": "nope"}) as r:
+            assert r.status == 403 and "Wrong password" in await r.text()
+        async with s.post(URL + "/files/", data={"password": PW}, allow_redirects=False) as r:
+            assert r.status == 303 and r.headers["Location"] == game, r.headers
+        async with s.get(URL + "/files/", allow_redirects=False) as r:
+            assert r.status == 302 and r.headers["Location"] == game, "the password is remembered"
+        async with s.get(URL + "/playnow/blood.zip") as r:
+            assert r.status == 200 and await r.read() == data, "the game can download the files"
+        async with s.get(URL + "/playnow/") as r:
+            assert "Play Blood in this browser" in await r.text(), "the same password opens /playnow/"
     print("all playnow tests passed")
 
 

@@ -1031,6 +1031,7 @@ async def play(request):
 
 # ---- /playnow/: the owner's own Blood files behind a password ---------------------------------------
 #
+# /files/ is the short way: the password, then straight into the game.
 # For testing on other devices: after PLAYNOW_PASSWORD the page plays the full game in the browser
 # without picking files (play/?import=/playnow/blood.zip, once per browser) or downloads blood.zip for
 # a native build. Off unless PLAYNOW_PASSWORD is set. The zip is uploaded with PLAYNOW_UPLOAD_TOKEN:
@@ -1064,12 +1065,48 @@ def playnow_page(body, status=200):
                         headers={"Cache-Control": "private, no-store"})
 
 
-def playnow_login_page(error=""):
-    return playnow_page('''<form method="post" action="/playnow/">
+def playnow_login_page(error="", action="/playnow/"):
+    return playnow_page('''<form method="post" action="''' + action + '''">
 <label for="pw">Password</label>
 <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
 <button type="submit">Open</button>
 <p class="error" role="alert">%s</p></form>''' % html.escape(error), 403 if error else 200)
+
+
+PLAYNOW_GAME = "/play/?import=/playnow/blood.zip"
+
+
+def playnow_login(request, form, done, action):
+    """The password from the form: a cookie for this browser and on to `done`, or the form again."""
+    ip = client_ip(request)
+    if guard.locked(ip):
+        return playnow_login_page("Too many wrong passwords: try again in 10 minutes", action)
+    if not hmac.compare_digest(str(form.get("password", "")).strip().encode(), PLAYNOW_PASSWORD.encode()):
+        guard.fail(ip)
+        return playnow_login_page("Wrong password", action)
+    resp = web.Response(status=303, headers={"Location": done, "Cache-Control": "no-store"})
+    # the whole site: /playnow/ and /files/ both read it, and /playnow/blood.zip needs it
+    resp.set_cookie("playnow", playnow_cookie(), max_age=180 * 86400, path="/", httponly=True, samesite="Lax",
+                    secure=request.secure or request.headers.get("X-Forwarded-Proto") == "https")
+    return resp
+
+
+async def files_redirect(request):
+    raise web.HTTPFound("/files/")
+
+
+# /files/: the password, then straight into the game (it downloads the files into the browser the first
+# time); with the password already given, straight into the game
+async def files(request):
+    if not PLAYNOW_PASSWORD:
+        raise web.HTTPNotFound()
+    if request.method == "POST":
+        return playnow_login(request, await request.post(), PLAYNOW_GAME, "/files/")
+    if not playnow_allowed(request):
+        return playnow_login_page(action="/files/")
+    if not PLAYNOW_ZIP.is_file():
+        return playnow_page('<p>blood.zip isn\'t on the server yet.</p>')
+    raise web.HTTPFound(PLAYNOW_GAME, headers={"Cache-Control": "no-store"})
 
 
 async def playnow_redirect(request):
@@ -1080,27 +1117,17 @@ async def playnow(request):
     if not PLAYNOW_PASSWORD:
         raise web.HTTPNotFound()
     if request.method == "POST":
-        ip = client_ip(request)
-        if guard.locked(ip):
-            return playnow_login_page("Too many wrong passwords: try again in 10 minutes")
-        form = await request.post()
-        if not hmac.compare_digest(str(form.get("password", "")).strip().encode(), PLAYNOW_PASSWORD.encode()):
-            guard.fail(ip)
-            return playnow_login_page("Wrong password")
-        resp = web.Response(status=303, headers={"Location": "/playnow/", "Cache-Control": "no-store"})
-        resp.set_cookie("playnow", playnow_cookie(), max_age=180 * 86400, path="/playnow", httponly=True, samesite="Lax",
-                        secure=request.secure or request.headers.get("X-Forwarded-Proto") == "https")
-        return resp
+        return playnow_login(request, await request.post(), "/playnow/", "/playnow/")
     if not playnow_allowed(request):
         return playnow_login_page()
     if not PLAYNOW_ZIP.is_file():
         return playnow_page('<p>blood.zip isn\'t on the server yet.</p>')
     mb = round(PLAYNOW_ZIP.stat().st_size / 1048576)
-    return playnow_page('''<p><a class="play-btn" href="/play/?import=/playnow/blood.zip">Play Blood in this browser</a></p>
+    return playnow_page('''<p><a class="play-btn" href="%s">Play Blood in this browser</a></p>
 <p class="muted">The first time the game files download into this browser (%d MB); after that the game starts
 right away. Already has Blood files: they stay.</p>
 <p><a class="play-btn" href="/playnow/blood.zip" download>Download blood.zip (%d MB)</a></p>
-<p class="muted">For a native build: unpack it into the game's folder.</p>''' % (mb, mb))
+<p class="muted">For a native build: unpack it into the game's folder.</p>''' % (PLAYNOW_GAME, mb, mb))
 
 
 async def playnow_zip(request):
@@ -1277,6 +1304,8 @@ def make_app():
     app.router.add_route("*", "/playnow/", playnow)
     app.router.add_get("/playnow/blood.zip", playnow_zip)
     app.router.add_put("/playnow/blood.zip", playnow_upload)
+    app.router.add_get("/files", files_redirect)
+    app.router.add_route("*", "/files/", files)
     app.cleanup_ctx.append(dash_pusher)
     app.cleanup_ctx.append(web_updater)
     return app
