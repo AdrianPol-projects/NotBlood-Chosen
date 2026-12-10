@@ -11,6 +11,7 @@
 //   shot NAME        save a screenshot as NAME.png in --out
 //   press KEY        tap a key (w a s d e space ctrl left right up down, or any X key name)
 //   hold KEY MS      hold a key down for MS milliseconds (hold w 1000 walks forward for a second)
+//   down KEY / up KEY  press a key and keep it down / let it go (to walk and jump at once)
 //   turn DEGREES     turn on the spot (positive = right); about, not exact
 // Keys in NotBlood's defaults: W/S walk, A/D strafe, E use (open doors, press switches), Space jump, Ctrl crouch.
 'use strict';
@@ -109,6 +110,8 @@ async function run(o) {
         result.shots.push(f);
       } else if (cmd === 'press') { x(['keydown', key(a)]); await sleep(120); x(['keyup', key(a)]); }
       else if (cmd === 'hold') { x(['keydown', key(a)]); await sleep(+b); x(['keyup', key(a)]); }
+      else if (cmd === 'down') x(['keydown', key(a)]);
+      else if (cmd === 'up') x(['keyup', key(a)]);
       else if (cmd === 'turn') { const k = +a < 0 ? 'Left' : 'Right'; x(['keydown', k]); await sleep(Math.abs(+a) * 4.4); x(['keyup', k]); }
       else throw new Error(`unknown action "${step}"`);
     }

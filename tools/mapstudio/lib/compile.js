@@ -133,6 +133,7 @@
       for (const k of ['east_of', 'west_of', 'north_of', 'south_of']) {
         if (u[k] === undefined) continue;
         const o = this.byId.get(String(u[k]));
+        if (!o && this.isPendingUse(u[k])) return null;
         if (!o || o.kind !== 'room') { this.err(at, `"${k}": "${u[k]}" is not a room`, this.hintId(u[k])); return false; }
         if (!o.poly) return null;
         const b = G.polyBox(o.poly), gap = this.num(u.gap, at, 'gap', 128), dir = k.split('_')[0];
@@ -154,6 +155,7 @@
       }
       if (u.in !== undefined) {
         const o = this.byId.get(String(u.in));
+        if (!o && this.isPendingUse(u.in)) return null;
         if (!o || o.kind !== 'room') { this.err(at, `"in": "${u.in}" is not a room`, this.hintId(u.in)); return false; }
         if (!o.poly) return null;
         const b = G.polyBox(o.poly), m = this.num(u.margin, at, 'margin', 256);
@@ -166,6 +168,8 @@
       this.err(at, `template "${use.name}" has no place`, 'give it "at": [x, y] (its north-west corner), "center": [x, y], "in": "room", or "east_of": "room"');
       return false;
     }
+    // a template not laid out yet: things placed by it wait for it
+    isPendingUse(id) { return this.pendingUses.some((p) => p.id === String(id) && !p.done); }
     expandUse(use) {
       const T2 = tpl(), u = use.u;
       let size;
@@ -540,7 +544,7 @@
       const fA = this.floorAtEdge(A, Bm), fB = this.floorAtEdge(Bm, A);
       const lowCeil = Math.min(A.sky ? Infinity : A.ceil, Bm.sky ? Infinity : Bm.ceil);
       const floor = Math.max(fA, fB);
-      if (Math.abs(fA - fB) > B.PLAYER.stepMax && c.type !== 'window') this.warn(at, `the floors of "${A.id}" (${fA}) and "${Bm.id}" (${fB}) differ by ${Math.abs(fA - fB)}; Caleb can't step that high`, 'add stairs, a ramp or a lift, or jump: up to about 600 is a jump');
+      if (Math.abs(fA - fB) > B.PLAYER.stepMax && c.type !== 'window') this.warn(at, `the floors of "${A.id}" (${fA}) and "${Bm.id}" (${fB}) differ by ${Math.abs(fA - fB)}; Caleb steps up at most ${B.PLAYER.stepMax}`, `add stairs, a ramp or a lift (or let him jump: up to ${B.PLAYER.jump} is an easy jump)`);
       let height = this.num(pick(s, 'height', 'tall'), at, 'height', null);
       const room = (props) => this.newPiece(c, props);
       const piece = (from, to, props) => room(Object.assign({ poly: this.gapRect(g, from, to, p0, p1) }, props));
@@ -821,6 +825,11 @@
 
     // heights for every sector; the sky is above everything
     heights() {
+      // a lift under a ceiling that would rise into it: lift the ceiling to fit Caleb on top
+      for (const r of this.rooms) if (r.move && r.move.floorTo != null && !r.sky && !r.solid && r.move.floorTo + B.PLAYER.comfyHeight > r.ceil && r.move.ceilTo == null && !r.move.crush) {
+        this.note(r.at, `the lift "${r.id}" rises to ${r.move.floorTo}, above its ceiling (${r.ceil}); the ceiling was raised to ${r.move.floorTo + B.PLAYER.comfyHeight}`);
+        r.ceil = r.move.floorTo + B.PLAYER.comfyHeight;
+      }
       let top = -Infinity;
       for (const r of this.rooms) if (!r.solid && r.poly) {
         top = Math.max(top, r.floor + 1024);
@@ -1103,6 +1112,19 @@
       } else { this.err(at, `${what} has no place`, 'give it "at": [x, y], or "room": "id"'); return null; }
       p = [Math.round(p[0]), Math.round(p[1])];
       let si = this.sectorAt(p[0], p[1], room);
+      // a spot in a room that lands on something inside it (a block, a hedge, a pillar): move to the nearest
+      // place on the room's own floor, unless the thing was given an exact "at"
+      const own = (q) => room && room.sectors && room.sectors.includes(q);
+      if (room && !isPoint(t.at) && !own(si)) {
+        let best = null;
+        for (let r = 64; r <= 4096 && !best; r += 64) for (let a = 0; a < 16 && !best; a++) {
+          const q = [Math.round(p[0] + Math.cos(a * Math.PI / 8) * r), Math.round(p[1] + Math.sin(a * Math.PI / 8) * r)];
+          const s2 = this.sectorAt(q[0], q[1], room);
+          // keep a little away from the edge so the thing isn't half in a wall
+          if (own(s2) && [[96, 0], [-96, 0], [0, 96], [0, -96]].every(([dx, dy]) => own(this.sectorAt(q[0] + dx, q[1] + dy, room)))) best = [q, s2];
+        }
+        if (best) { p = best[0]; si = best[1]; }
+      }
       if (si < 0) {
         this.err(at, `${what} at [${p}] is inside a wall`, room ? `"${room.id}" spans x ${room.box[0]}..${room.box[2]}, y ${room.box[1]}..${room.box[3]}` : 'put it inside a room');
         return null;
@@ -1327,7 +1349,11 @@
         const ids = m[1].split(/[\s,]+(?:and\s+)?/).filter(Boolean);
         const dudes = [];
         for (const id of ids) { const o = this.byId.get(id); if (!o || o.kind !== 'thing' || !o.def.dude) { this.err(at, `"${id}" is not a monster with an id`, this.hintId(id)); return null; } dudes.push(o.sprite); }
-        return { kind: 'combo', dudes, event: 'all dead' };
+        // the same group of monsters in two links is one combination switch with two outputs
+        const key = dudes.map((d) => this.map.sprites.indexOf(d)).sort((x, y) => x - y).join(',');
+        this.combos = this.combos || new Map();
+        if (!this.combos.has(key)) this.combos.set(key, { kind: 'combo', dudes, event: 'all dead' });
+        return this.combos.get(key);
       }
       const pats = [
         [/^(?:enter|entering|enters|walk into|go into)\s+(\S+)$|^(\S+)\s+(?:entered|is entered)$/, 'enter'],
@@ -1627,9 +1653,14 @@
       }
       const doors = {};
       for (const c of this.conns) if (c.pieces) doors[c.id] = { type: c.type, between: [c.A.id, c.B.id], sectors: [].concat(...c.pieces.map((p) => p.sectors || [])) };
+      // a name for every sector, for messages ("hall", "door d1", "window w1")
+      const names = {};
+      for (const r of this.rooms) if (r.sectors && !r.conn && !r.solid) for (const si of r.sectors) if (!names[si] || r.stepOf) names[si] = r.stepOf ? r.stepOf.id : r.id;
+      for (const [id, d] of Object.entries(doors)) for (const si of d.sectors) names[si] = `${d.type} ${id}`;
+      const windows = [].concat(...Object.values(doors).filter((d) => d.type === 'window').map((d) => d.sectors));
       return {
         sectors: out ? out.sectors.length : 0, walls: out ? out.walls.length : 0, sprites: out ? out.sprites.length : 0,
-        secrets: this.secretCount || 0, channels: this.channelsUsed || 0, skyHeight: this.skyHeight, rooms, doors,
+        secrets: this.secretCount || 0, channels: this.channelsUsed || 0, skyHeight: this.skyHeight, rooms, doors, names, windows,
         start: this.startSprite ? [this.startSprite.x, this.startSprite.y] : null,
       };
     }

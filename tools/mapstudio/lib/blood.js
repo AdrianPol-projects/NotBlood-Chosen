@@ -8,11 +8,13 @@
   const Z = 16; // z units per Build unit; Map Studio heights are Build units, up is positive
 
   // Caleb, from the player's sprite (tile 3870 at yrepeat 37) and Blood's ClipMove: radius = clipdist 48 << 2,
-  // the eye is 0x1600 above the sprite centre. Steps and jumps: what the movement code allows, and a safe
-  // value to design with.
+  // the eye is 0x1600 above the sprite centre. Steps and jumps were measured in NotBlood itself
+  // (tools/calibrate.js): walking he gets up a ledge of 496 but not 504; pressed against a ledge, one jump gets
+  // him onto 1440 but not 1472. "step" and "jump" are what to design with so it always works; anything over
+  // "unjumpable" can't be climbed at all.
   const PLAYER = {
     radius: 192, height: 1082, eye: 907, crouchHeight: 690,
-    stepMax: 416, step: 256, jumpMax: 1100, jump: 640,
+    stepMax: 496, step: 384, jumpMax: 1440, jump: 1152, unjumpable: 1536,
     minWidth: 448, doorWidth: 512, comfyWidth: 1024, minHeight: 1152, comfyHeight: 2048,
   };
 

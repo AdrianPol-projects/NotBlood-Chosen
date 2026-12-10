@@ -200,7 +200,9 @@
       // balcony along the back (north) wall, stairs up on the west side of the hall
       const bal = 1024, bh = Math.min(1536, hh - 1536);
       B.room({ id: 'balcony', rect: [hx0, t, hx1, t + bal], in: '', floor: bh, tex: { edge: 'wood_dark' }, light: 2 });
-      B.room({ id: 'stairs', rect: [hx0, t + bal, hx0 + 768, t + bal + Math.max(1536, bh)], in: '', stairs: { dir: 'north', rise: bh } });
+      // a grand staircase in the middle, up to the balcony (clear of the side doors)
+      const sx = Math.round((hx0 + hx1) / 2 - 512);
+      B.room({ id: 'stairs', rect: [sx, t + bal, sx + 1024, t + bal + Math.max(1536, Math.ceil(bh / 192) * 256)], in: '', stairs: { dir: 'north', rise: bh } });
       const out = outsideOf(p);
       if (out) B.conn({ id: 'door', type: 'door', between: [{ outer: out }, ''], side: 'south', width: 1024 });
       else B.note('no "outside" or "in": the manor has no front door');
@@ -324,8 +326,8 @@
           const x1 = qx ? W - 768 : cx - pw / 2 - 768, y1 = qy ? H - 768 : cy - pw / 2 - 768;
           if (x1 - x0 < 1536 || y1 - y0 < 1536) continue;
           const hx = qx ? x0 : x1 - 256, hy = qy ? y0 : y1 - 256;
-          B.room({ id: 'hedge' + n++, rect: [Math.min(x0, x1), hy, Math.max(x0, x1), hy + 256], in: '', raise: 1024, floor_tex: 'grass3', tex: { edge: 'ivy' } });
-          B.room({ id: 'hedge' + n++, rect: [hx, Math.min(y0, y1), hx + 256, Math.max(y0, y1)], in: '', raise: 1024, floor_tex: 'grass3', tex: { edge: 'ivy' } });
+          B.room({ id: 'hedge' + n++, rect: [Math.min(x0, x1), hy, Math.max(x0, x1), hy + 256], in: '', raise: 1536, floor_tex: 'grass3', tex: { edge: 'ivy' } });
+          B.room({ id: 'hedge' + n++, rect: [hx, Math.min(y0, y1), hx + 256, Math.max(y0, y1)], in: '', raise: 1536, floor_tex: 'grass3', tex: { edge: 'ivy' } });
           const tx = (x0 + x1) / 2, ty = (y0 + y1) / 2;
           B.thing({ thing: R() < 0.5 ? 'pine tree' : 'cypress', room: '', at: [tx + (R() - 0.5) * 512, ty + (R() - 0.5) * 512] });
           B.thing({ thing: 'angel statue', room: '', at: [qx ? x1 - 256 : x0 + 256, qy ? y1 - 256 : y0 + 256] });
@@ -344,7 +346,7 @@
   def({
     name: 'hedge maze', aliases: ['maze', 'labyrinth'], group: 'Outdoor',
     desc: 'A maze of hedges too tall to jump, under the sky. Every corridor is wide enough to fight in; the same seed gives the same maze.',
-    options: { cells: [[6, 6], 'cells [across, down]'], cell: [1280, 'size of one cell'], seed: [1, 'which maze'], hedge: [1536, 'hedge height'], loot: ['life essence', 'a thing in the middle'] },
+    options: { cells: [[6, 6], 'cells [across, down]'], cell: [1280, 'size of one cell'], seed: [1, 'which maze'], hedge: [1536, 'hedge height (1536 and up can\'t be jumped onto)'], loot: ['life essence', 'a thing in the middle'] },
     size: (p) => { const c = p.cells ? (isPoint(p.cells) ? p.cells : [+p.cells, +p.cells]) : [6, 6]; const s = opt(p, 'cell', 1280, 768, 4096); return [c[0] * s + 256, c[1] * s + 256]; },
     build(B, p) {
       const c = p.cells ? (isPoint(p.cells) ? p.cells.map(Number) : [+p.cells, +p.cells]) : [6, 6];
@@ -538,7 +540,7 @@
   def({
     name: 'cover', aliases: ['crates', 'boxes'], group: 'Piece',
     desc: 'Crates and blocks to hide behind, scattered over an area. Put it "in" a room.',
-    options: { size: [[4096, 4096], 'area to scatter over'], count: [6, 'how many'], height: [768, 'block height (768 = can be jumped onto from a 384 crate)'], seed: [1, 'changes the layout'] },
+    options: { size: [[4096, 4096], 'area to scatter over'], count: [6, 'how many'], height: [768, 'block height (up to 1152 can be jumped onto; 1536 and up can\'t)'], seed: [1, 'changes the layout'] },
     size: (p) => sizeOpt(p, [4096, 4096]),
     build(B, p) {
       const R = rng(p.seed || 1), n = opt(p, 'count', 6, 1, 64), h = opt(p, 'height', 768, 128, 4096), placed = [];

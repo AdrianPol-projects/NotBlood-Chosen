@@ -1,0 +1,109 @@
+// Map Studio checker tests: node tests/test_check.js
+// The estate must check clean; a map with known mistakes must report each one; fix() must repair a damaged map.
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const S = require('../lib/studio.js');
+
+const ex = (n) => S.parseScript(S.example(n), n);
+const warn = (res, re) => res.check.problems.some((p) => p.level !== 'note' && re.test(p.at + ' ' + p.message));
+
+// ---- the examples check clean ------------------------------------------------------------------
+for (const n of ['estate', 'demo']) {
+  const res = S.build(ex(n));
+  assert.ok(res.ok, `${n} is not ok:\n${S.reportText(res)}`);
+  const bad = res.check.problems.filter((p) => p.level !== 'note');
+  if (n === 'estate') assert.deepStrictEqual(bad, [], `estate has problems:\n${S.reportText(res)}`);
+  // the same map without the script's names and windows: still clean
+  const bare = S.K.check(S.MF.parseMap(S.MF.writeMap(res.map)), { mode: res.compiler.mode }).problems.filter((p) => p.level !== 'note' && !/secret/.test(p.message));
+  if (n === 'estate') assert.deepStrictEqual(bare, [], 'estate as a bare .MAP has problems:\n' + S.K.text({ problems: bare }));
+}
+
+// ---- a map with mistakes -----------------------------------------------------------------------
+const broken = {
+  name: 'broken', mode: 'single',
+  rooms: [
+    { id: 'start', rect: [0, 0, 3072, 3072], things: [{ thing: 'player start', spot: 'center' }] },
+    { id: 'vault', size: [2048, 2048], east_of: 'start', gap: 128, things: [{ thing: 'skull key' }] },
+    { id: 'island', size: [2048, 2048], south_of: 'start', gap: 512, things: [{ thing: 'doctors bag' }] },
+    { id: 'pit', rect: [512, 512, 1536, 1536], in: 'start', sink: 2048 },
+  ],
+  connections: [{ id: 'd1', type: 'door', between: ['start', 'vault'], key: 'skull' }],
+};
+const res = S.build(broken);
+const txt = S.reportText(res);
+assert.ok(warn(res, /vault.*key/i), 'the key behind its own door is not reported:\n' + txt);
+assert.ok(warn(res, /island.*can't get here/i), 'the room with no way in is not reported:\n' + txt);
+assert.ok(warn(res, /doctors bag/i), 'the pickup nobody can reach is not reported:\n' + txt);
+assert.ok(warn(res, /pit.*can't get back out/i), 'the pit trap is not reported:\n' + txt);
+
+// ---- fix() repairs a damaged map ---------------------------------------------------------------
+const good = S.build(ex('demo')).map;
+const dmg = S.MF.parseMap(S.MF.writeMap(good));
+const red = dmg.walls.findIndex((w) => w.nextwall >= 0);
+const other = dmg.walls[red].nextwall;
+dmg.walls[red].nextwall = -1; dmg.walls[red].nextsector = -1;
+dmg.sprites[0].sectnum = (dmg.sprites[0].sectnum + 1) % dmg.sectors.length;
+const before = S.V.structure(dmg).filter((p) => p.level === 'error').length;
+assert.ok(before > 0, 'the damage was not noticed');
+const { fixed } = S.K.fix(dmg);
+assert.ok(fixed.length >= 2, 'fix did nothing: ' + fixed.join('; '));
+assert.strictEqual(dmg.walls[red].nextwall, other, 'the wall link was not put back');
+assert.deepStrictEqual(S.V.structure(dmg).filter((p) => p.level === 'error'), [], 'still broken after fix');
+
+// ---- the command line --------------------------------------------------------------------------
+const { execFileSync } = require('child_process');
+const OUT = process.env.MS_OUT || path.join(require('os').tmpdir(), 'mapstudio-test');
+fs.mkdirSync(OUT, { recursive: true });
+const cli = path.join(__dirname, '..', 'bin', 'msmap.js');
+const script = path.join(OUT, 'cli_estate.json');
+fs.writeFileSync(script, S.example('estate'));
+const out = execFileSync('node', [cli, 'build', script, '-o', path.join(OUT, 'CLI.MAP'), '--json']).toString();
+const j = JSON.parse(out);
+assert.ok(j.ok && j.errors.length === 0 && fs.existsSync(path.join(OUT, 'CLI.MAP')), 'msmap build failed');
+const bad = path.join(OUT, 'cli_bad.json');
+fs.writeFileSync(bad, '{"rooms": [{"id": "a", "rect": [0,0,1024,1024]},]}');
+let code = 0, err = '';
+try { execFileSync('node', [cli, 'build', bad], { stdio: 'pipe' }); } catch (e) { code = e.status; err = e.stderr.toString(); }
+assert.strictEqual(code, 1); assert.ok(/comma before/.test(err), 'no hint for the trailing comma: ' + err);
+assert.ok(/tower/.test(execFileSync('node', [cli, 'templates', 'tower']).toString()));
+assert.ok(/brick_red/.test(execFileSync('node', [cli, 'textures', 'red', 'brick']).toString()));
+
+console.log('check ok: examples clean, 4 mistakes found, fix repairs, command line works');
+
+// ---- every whole map in the guide builds without errors or warnings --------------------------------
+{
+  const md = fs.readFileSync(path.join(__dirname, '..', 'AGENTS.md'), 'utf8');
+  let k = 0;
+  for (const m of md.matchAll(/```json\n([\s\S]*?)```/g)) {
+    let j; try { j = JSON.parse(m[1]); } catch (e) { continue; }
+    if (!j.rooms) continue;
+    const r = S.build(j);
+    const bad = [].concat(r.report.errors, r.report.warnings, r.check ? r.check.problems.filter((p) => p.level !== 'note') : []);
+    assert.ok(r.ok && !bad.length, `guide example ${k} has problems:\n${S.reportText(r)}`);
+    k++;
+  }
+  assert.ok(k >= 5, 'the guide lost its examples');
+  console.log(`guide ok: ${k} examples build clean`);
+}
+
+// ---- the MCP server answers over stdio ----------------------------------------------------------------
+{
+  const { spawnSync } = require('child_process');
+  const msgs = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'build_map', arguments: { script: ex('demo') } } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'build_map', arguments: { script: '{"rooms": [}' } } },
+  ];
+  const r = spawnSync('node', [path.join(__dirname, '..', 'bin', 'msmap-mcp.js')], { input: msgs.map((m) => JSON.stringify(m)).join('\n') + '\n' });
+  const res = r.stdout.toString().trim().split('\n').map((l) => JSON.parse(l));
+  assert.strictEqual(res.length, 4, 'one answer per request (none for the notification)');
+  assert.strictEqual(res[0].result.serverInfo.name, 'blood-map-studio');
+  assert.ok(res[1].result.tools.length >= 10);
+  assert.strictEqual(JSON.parse(res[2].result.content[0].text).ok, true);
+  assert.ok(res[3].result.isError && /not valid JSON/.test(res[3].result.content[0].text));
+  console.log('mcp ok: ' + res[1].result.tools.length + ' tools');
+}
