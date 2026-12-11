@@ -3504,12 +3504,14 @@ void main() {
   // BLOOD.RFF and the 22 test maps in notblood.pk3 (numbers only), and how most of them stand (face, wall, floor).
   // The few never placed as sprites there have sizes chosen to stand at a believable height next to Caleb.
   const DECOR_SIZE = { 534: [64, 48, 'face'], 535: [64, 48, 'face'], 536: [144, 144, 'face'], 537: [40, 40, 'face'], 540: [64, 64, 'face'], 541: [120, 128, 'face'], 542: [64, 64, 'face'], 543: [64, 64, 'face'], 544: [72, 72, 'face'], 545: [64, 64, 'face'], 546: [32, 104, 'face'], 547: [64, 64, 'face'], 561: [88, 88, 'face'], 563: [56, 48, 'face'], 564: [64, 64, 'face'], 572: [56, 48, 'face'], 576: [64, 64, 'wall'], 578: [64, 64, 'wall'], 584: [48, 48, 'face'], 601: [32, 32, 'face'], 604: [64, 64, 'face'], 608: [56, 64, 'face'], 610: [42, 42, 'wall'], 611: [56, 56, 'wall'], 613: [48, 40, 'wall'], 617: [56, 56, 'wall'], 622: [72, 72, 'wall'], 624: [8, 8, 'face'], 626: [88, 24, 'wall'], 628: [64, 64, 'face'], 631: [56, 56, 'face'], 633: [64, 64, 'wall'], 634: [56, 56, 'wall'], 642: [40, 40, 'face'], 648: [96, 96, 'face'], 649: [32, 48, 'face'], 672: [48, 64, 'face'], 676: [40, 40, 'wall'], 678: [32, 32, 'face'], 680: [40, 40, 'face'], 682: [32, 32, 'face'], 683: [48, 48, 'face'], 684: [64, 64, 'face'], 693: [48, 48, 'face'], 701: [64, 64, 'face'], 702: [40, 40, 'face'], 703: [64, 64, 'face'], 704: [64, 64, 'face'], 706: [64, 64, 'face'], 707: [56, 56, 'face'], 710: [48, 48, 'wall'], 714: [64, 64, 'wall'], 715: [112, 112, 'face'], 716: [35, 36, 'wall'], 720: [56, 56, 'face'], 731: [56, 64, 'floor'], 739: [48, 48, 'face'], 758: [40, 40, 'face'], 759: [48, 40, 'face'], 761: [64, 64, 'wall'], 908: [64, 64, 'face'], 916: [64, 64, 'face'], 925: [64, 64, 'face'], 926: [64, 64, 'floor'], 933: [40, 40, 'wall'], 944: [56, 56, 'face'], 948: [48, 48, 'wall'], 1009: [64, 64, 'face'], 1013: [64, 64, 'face'], 1014: [96, 96, 'face'], 1044: [50, 64, 'wall'], 1069: [32, 32, 'wall'], 1080: [24, 24, 'wall'], 1087: [32, 32, 'wall'], 1142: [32, 32, 'wall'], 1159: [40, 40, 'face'] };
+  // standing ones are centred (cstat 128) as in Blood's maps: the compiler lifts them by half their height so
+  // their bottom is on the floor (without the flag, pictures whose origin is at their foot floated)
   // drawn by the game as 3D voxel models (picanm view type 6, 7 spins): they turn with the sprite's angle
   const VOXEL = new Set([925, 701, 704, 706, 703, 678, 1159, 758, 1142, 916]);
   for (const n of Object.keys(DECOR)) {
     const [tile, face0, block] = DECOR[n];
     const [xr, yr, face] = DECOR_SIZE[tile] || [64, 64, face0];
-    add([n], 0, { group: 'Decoration', stat: 0, cstat: (face === 'wall' ? 16 + 64 : face === 'floor' ? 32 : 0) | (block && face === 'face' ? 1 : 0), x: false, tile, xr, yr, decor: true, face, voxel: VOXEL.has(tile) });
+    add([n], 0, { group: 'Decoration', stat: 0, cstat: (face === 'wall' ? 16 + 64 : face === 'floor' ? 32 : 128) | (block && face === 'face' ? 1 : 0), x: false, tile, xr, yr, decor: true, face, voxel: VOXEL.has(tile) });
   }
 
   // switch pictures: the off picture; the on picture is the next tile
@@ -7259,6 +7261,28 @@ void main() {
     return out;
   }
 
+  // Standing decorations should touch the ground. Where Build draws a sprite's picture: its z is the foot, or
+  // the middle with cstat 128, moved up by the tile's y offset (picanm) and the sprite's own. Hanging things
+  // (chandeliers, lamps, glows, smoke, cobwebs...) are left alone.
+  const STANDING = new Set(B.THINGS.filter((t) => t.decor && t.face === 'face' && !/chandelier|lamp|lantern|hanging|glow|smoke|cobweb|chains|crucified/.test(t.name)).map((t) => t.tile));
+  function pictureBottom(s) {
+    const t = TI.info(s.picnum);
+    if (!t) return null;
+    const yo = (t.yofs + ((s.yoffset << 24) >> 24)) * s.yrepeat * 4;
+    return s.cstat & 128 ? s.z + t.h * s.yrepeat * 2 - yo : s.z - yo;
+  }
+  function floating(map) {
+    const out = [];
+    map.sprites.forEach((s, i) => {
+      if (s.statnum !== 0 || s.type !== 0 || (s.cstat & (48 | 32768)) || !STANDING.has(s.picnum) || !map.sectors[s.sectnum]) return;
+      const bottom = pictureBottom(s);
+      if (bottom === null) return;
+      const gap = V.slopeZ(map, s.sectnum, s.x, s.y, 'floor') - bottom;
+      if (gap > 32 * 16) out.push({ i, gap });
+    });
+    return out;
+  }
+
   function check(map, opts) {
     opts = opts || {};
     const S = map.sectors, W = map.walls, SP = map.sprites;
@@ -7279,6 +7303,12 @@ void main() {
       if (room < P.crouchHeight) say('warning', nameOf(si), `only ${Math.round(room)} units from floor to ceiling: too low even to crawl through (Caleb needs ${P.crouchHeight})`);
       else if (room < P.height) say('warning', nameOf(si), `only ${Math.round(room)} units from floor to ceiling: Caleb has to crouch (he is ${P.height} tall)`, 'make it at least 1280 tall');
     });
+    // ---- decorations that float above the floor ------------------------------------------------------------
+    const fl = floating(map);
+    if (fl.length) {
+      const names = fl.slice(0, 6).map((f) => { const d = B.THINGS.find((t) => t.decor && t.tile === map.sprites[f.i].picnum); return `${d ? d.name : 'tile ' + map.sprites[f.i].picnum} (sprite ${f.i}, ${Math.round(f.gap / 16)} up)`; });
+      say(opts.strict ? 'warning' : 'note', 'things', `${fl.length} decoration${fl.length > 1 ? 's float' : ' floats'} above the floor: ${names.join(', ')}${fl.length > 6 ? ', ...' : ''}`, 'msmap fix puts them on the floor');
+    }
     // ---- textures that don't exist ----------------------------------------------------------------
     const missing = new Set();
     const tileOk = (n) => { const t = TI.info(n); return t && t.w > 0 && t.h > 0; };
@@ -7489,6 +7519,10 @@ void main() {
     SP.forEach((s) => { if (s.statnum === 6 && !s.ext) { s.ext = {}; xs++; } });
     if (xs) fixed.push(`${xs} monsters given the x-sprite the game needs`);
     if (lifted) fixed.push(`${lifted} sprites lifted out of the floor`);
+    // standing decorations dropped onto the floor
+    const fl = floating(map);
+    for (const f of fl) map.sprites[f.i].z = Math.round(map.sprites[f.i].z + f.gap);
+    if (fl.length) fixed.push(`${fl.length} floating decorations put on the floor`);
     // x-structures point back at their owner
     let refs = 0;
     for (const list of [S, W, SP]) list.forEach((o, i) => { if (o.ext && o.ext.reference !== i) { o.ext.reference = i; refs++; } });

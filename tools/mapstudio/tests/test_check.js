@@ -164,3 +164,20 @@ console.log('check ok: examples clean, 4 mistakes found, fix repairs, command li
   assert.ok(/RAIN2/.test(execFileSync('node', [cli, 'sounds', 'rain', '--kind', 'ambient']).toString()));
   console.log('sounds ok: words become the right sound IDs in ambience, doors, switches and sound things');
 }
+
+// ---- standing decorations touch the floor; floating ones are found and put down ------------------------------
+{
+  const names = ['headstone', 'headstone 2', 'headstone 3', 'tombstone', 'wooden barrel', 'chair', 'urn', 'pine tree', 'angel statue'];
+  const r = S.C.compile({ mode: 'single', rooms: [{ id: 'a', rect: [0, 0, 12288, 4096], things: [{ thing: 'player start' }].concat(names.map((n, i) => ({ thing: n, at: [800 + i * 1200, 2048] }))) }] });
+  assert.ok(r.ok, r.report.text());
+  assert.ok(!r.check, 'compile only');
+  const res = S.K.check(r.map, { mode: 'single', strict: true });
+  assert.ok(!res.problems.some((p) => /float/.test(p.message)), 'nothing floats: ' + res.problems.map((p) => p.message).join('; '));
+  const m = S.MF.parseMap(S.MF.writeMap(r.map));
+  const tomb = m.sprites.find((q) => q.picnum === 1159);
+  tomb.z -= 600 * 16;
+  assert.ok(S.K.check(m, { mode: 'single' }).problems.some((p) => /tombstone \(sprite \d+, 600 up\)/.test(p.message)), 'a raised tombstone is noticed');
+  assert.ok(S.K.fix(m).fixed.some((f) => /floating decorations put on the floor/.test(f)));
+  assert.ok(!S.K.check(m, { mode: 'single' }).problems.some((p) => /float/.test(p.message)), 'and put back down');
+  console.log('ground ok: decorations stand on the floor, floating ones are found and put down');
+}

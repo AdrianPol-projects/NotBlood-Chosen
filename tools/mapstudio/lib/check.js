@@ -70,6 +70,28 @@
     return out;
   }
 
+  // Standing decorations should touch the ground. Where Build draws a sprite's picture: its z is the foot, or
+  // the middle with cstat 128, moved up by the tile's y offset (picanm) and the sprite's own. Hanging things
+  // (chandeliers, lamps, glows, smoke, cobwebs...) are left alone.
+  const STANDING = new Set(B.THINGS.filter((t) => t.decor && t.face === 'face' && !/chandelier|lamp|lantern|hanging|glow|smoke|cobweb|chains|crucified/.test(t.name)).map((t) => t.tile));
+  function pictureBottom(s) {
+    const t = TI.info(s.picnum);
+    if (!t) return null;
+    const yo = (t.yofs + ((s.yoffset << 24) >> 24)) * s.yrepeat * 4;
+    return s.cstat & 128 ? s.z + t.h * s.yrepeat * 2 - yo : s.z - yo;
+  }
+  function floating(map) {
+    const out = [];
+    map.sprites.forEach((s, i) => {
+      if (s.statnum !== 0 || s.type !== 0 || (s.cstat & (48 | 32768)) || !STANDING.has(s.picnum) || !map.sectors[s.sectnum]) return;
+      const bottom = pictureBottom(s);
+      if (bottom === null) return;
+      const gap = V.slopeZ(map, s.sectnum, s.x, s.y, 'floor') - bottom;
+      if (gap > 32 * 16) out.push({ i, gap });
+    });
+    return out;
+  }
+
   function check(map, opts) {
     opts = opts || {};
     const S = map.sectors, W = map.walls, SP = map.sprites;
@@ -90,6 +112,12 @@
       if (room < P.crouchHeight) say('warning', nameOf(si), `only ${Math.round(room)} units from floor to ceiling: too low even to crawl through (Caleb needs ${P.crouchHeight})`);
       else if (room < P.height) say('warning', nameOf(si), `only ${Math.round(room)} units from floor to ceiling: Caleb has to crouch (he is ${P.height} tall)`, 'make it at least 1280 tall');
     });
+    // ---- decorations that float above the floor ------------------------------------------------------------
+    const fl = floating(map);
+    if (fl.length) {
+      const names = fl.slice(0, 6).map((f) => { const d = B.THINGS.find((t) => t.decor && t.tile === map.sprites[f.i].picnum); return `${d ? d.name : 'tile ' + map.sprites[f.i].picnum} (sprite ${f.i}, ${Math.round(f.gap / 16)} up)`; });
+      say(opts.strict ? 'warning' : 'note', 'things', `${fl.length} decoration${fl.length > 1 ? 's float' : ' floats'} above the floor: ${names.join(', ')}${fl.length > 6 ? ', ...' : ''}`, 'msmap fix puts them on the floor');
+    }
     // ---- textures that don't exist ----------------------------------------------------------------
     const missing = new Set();
     const tileOk = (n) => { const t = TI.info(n); return t && t.w > 0 && t.h > 0; };
@@ -300,6 +328,10 @@
     SP.forEach((s) => { if (s.statnum === 6 && !s.ext) { s.ext = {}; xs++; } });
     if (xs) fixed.push(`${xs} monsters given the x-sprite the game needs`);
     if (lifted) fixed.push(`${lifted} sprites lifted out of the floor`);
+    // standing decorations dropped onto the floor
+    const fl = floating(map);
+    for (const f of fl) map.sprites[f.i].z = Math.round(map.sprites[f.i].z + f.gap);
+    if (fl.length) fixed.push(`${fl.length} floating decorations put on the floor`);
     // x-structures point back at their owner
     let refs = 0;
     for (const list of [S, W, SP]) list.forEach((o, i) => { if (o.ext && o.ext.reference !== i) { o.ext.reference = i; refs++; } });
