@@ -214,9 +214,16 @@
     'exit sign': [761, 'wall', 0], 'danger sign': [933, 'wall', 0], 'scythe': [1080, 'wall', 0], 'boarded planks': [1142, 'wall', 0], 'fountain spray': [1014, 'face', 0],
     'weapon rack': [714, 'wall', 0], 'round window': [676, 'wall', 0],
   };
+  // How big each one is and how it stands, as Blood's own maps place it: the median repeat over the 55 levels in
+  // BLOOD.RFF and the 22 test maps in notblood.pk3 (numbers only), and how most of them stand (face, wall, floor).
+  // The few never placed as sprites there have sizes chosen to stand at a believable height next to Caleb.
+  const DECOR_SIZE = { 534: [64, 48, 'face'], 535: [64, 48, 'face'], 536: [144, 144, 'face'], 537: [40, 40, 'face'], 540: [64, 64, 'face'], 541: [120, 128, 'face'], 542: [64, 64, 'face'], 543: [64, 64, 'face'], 544: [72, 72, 'face'], 545: [64, 64, 'face'], 546: [32, 104, 'face'], 547: [64, 64, 'face'], 561: [88, 88, 'face'], 563: [56, 48, 'face'], 564: [64, 64, 'face'], 572: [56, 48, 'face'], 576: [64, 64, 'wall'], 578: [64, 64, 'wall'], 584: [48, 48, 'face'], 601: [32, 32, 'face'], 604: [64, 64, 'face'], 608: [56, 64, 'face'], 610: [42, 42, 'wall'], 611: [56, 56, 'wall'], 613: [48, 40, 'wall'], 617: [56, 56, 'wall'], 622: [72, 72, 'wall'], 624: [8, 8, 'face'], 626: [88, 24, 'wall'], 628: [64, 64, 'face'], 631: [56, 56, 'face'], 633: [64, 64, 'wall'], 634: [56, 56, 'wall'], 642: [40, 40, 'face'], 648: [96, 96, 'face'], 649: [32, 48, 'face'], 672: [48, 64, 'face'], 676: [40, 40, 'wall'], 678: [32, 32, 'face'], 680: [40, 40, 'face'], 682: [32, 32, 'face'], 683: [48, 48, 'face'], 684: [64, 64, 'face'], 693: [48, 48, 'face'], 701: [64, 64, 'face'], 702: [40, 40, 'face'], 703: [64, 64, 'face'], 704: [64, 64, 'face'], 706: [64, 64, 'face'], 707: [56, 56, 'face'], 710: [48, 48, 'wall'], 714: [64, 64, 'wall'], 715: [112, 112, 'face'], 716: [35, 36, 'wall'], 720: [56, 56, 'face'], 731: [56, 64, 'floor'], 739: [48, 48, 'face'], 758: [40, 40, 'face'], 759: [48, 40, 'face'], 761: [64, 64, 'wall'], 908: [64, 64, 'face'], 916: [64, 64, 'face'], 925: [64, 64, 'face'], 926: [64, 64, 'floor'], 933: [40, 40, 'wall'], 944: [56, 56, 'face'], 948: [48, 48, 'wall'], 1009: [64, 64, 'face'], 1013: [64, 64, 'face'], 1014: [96, 96, 'face'], 1044: [50, 64, 'wall'], 1069: [32, 32, 'wall'], 1080: [24, 24, 'wall'], 1087: [32, 32, 'wall'], 1142: [32, 32, 'wall'], 1159: [40, 40, 'face'] };
+  // drawn by the game as 3D voxel models (picanm view type 6, 7 spins): they turn with the sprite's angle
+  const VOXEL = new Set([925, 701, 704, 706, 703, 678, 1159, 758, 1142, 916]);
   for (const n of Object.keys(DECOR)) {
-    const [tile, face, block] = DECOR[n];
-    add([n], 0, { group: 'Decoration', stat: 0, cstat: (face === 'wall' ? 16 + 64 : face === 'floor' ? 32 : 0) | (block ? 1 : 0), x: false, tile, xr: 64, yr: 64, decor: true, face });
+    const [tile, face0, block] = DECOR[n];
+    const [xr, yr, face] = DECOR_SIZE[tile] || [64, 64, face0];
+    add([n], 0, { group: 'Decoration', stat: 0, cstat: (face === 'wall' ? 16 + 64 : face === 'floor' ? 32 : 0) | (block && face === 'face' ? 1 : 0), x: false, tile, xr, yr, decor: true, face, voxel: VOXEL.has(tile) });
   }
 
   // switch pictures: the off picture; the on picture is the next tile

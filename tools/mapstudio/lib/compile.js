@@ -1224,7 +1224,8 @@
         if (ANG[f] !== undefined) ang = ANG[f];
         else if (f === 'center' || f === 'room' || f === 'middle') { const c = G.polyCentroid(pos.room.poly || [[0, 0]]); ang = angOf(c[0] - pos.p[0], c[1] - pos.p[1]); }
         else this.err(at, `"facing": "${f}" should be north, south, east, west (or ne, nw, se, sw, center)`);
-      } else if (def.dude || def.start) {
+      } else if (def.dude || def.start || def.voxel) {
+        // monsters, starts and 3D (voxel) decorations face the middle of their room unless told otherwise
         const c = pos.room.poly ? G.polyCentroid(pos.room.poly) : pos.p;
         if (Math.hypot(c[0] - pos.p[0], c[1] - pos.p[1]) > 64) ang = angOf(c[0] - pos.p[0], c[1] - pos.p[1]);
       }

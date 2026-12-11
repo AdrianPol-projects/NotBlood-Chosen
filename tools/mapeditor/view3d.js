@@ -167,7 +167,8 @@
       const bt = batch(sp.picnum, 'm');
       const a = (sp.ang & 2047) / 2048 * Math.PI * 2;
       const c = [1, 1, 1];
-      const fu = (sp.cstat & 4) ? [t.w, 0] : [0, t.w], fv = (sp.cstat & 8) ? [0, t.h] : [t.h, 0];
+      // the picture's left edge is on the viewer's left, as the game draws it (the other way round it reads mirrored)
+      const fu = (sp.cstat & 4) ? [0, t.w] : [t.w, 0], fv = (sp.cstat & 8) ? [0, t.h] : [t.h, 0];
       if ((sp.cstat & 48) === 16) { // wall sprite: stands along the line across its angle
         const dx = -Math.sin(a) * w / 2, dy = Math.cos(a) * w / 2;
         const zb = (sp.cstat & 128) ? sp.z + h * Z / 2 : sp.z, zt = zb - h * Z;
@@ -684,7 +685,7 @@ void main() {
         const y1 = y0 + h;
         let b = out.get(pic);
         if (!b) out.set(pic, b = { pic, see: true, pos: [], uv: [], col: [], shade: [] });
-        const fu = flipX ? [t.w - 0.01, 0] : [0, t.w - 0.01], fv = (sp.cstat & 8) ? [0, t.h - 0.01] : [t.h - 0.01, 0];
+        const fu = flipX ? [0, t.w - 0.01] : [t.w - 0.01, 0], fv = (sp.cstat & 8) ? [0, t.h - 0.01] : [t.h - 0.01, 0];
         const q = [[cx - rx * w / 2, y0, cz - rz * w / 2, fu[0], fv[0]], [cx + rx * w / 2, y0, cz + rz * w / 2, fu[1], fv[0]], [cx + rx * w / 2, y1, cz + rz * w / 2, fu[1], fv[1]], [cx - rx * w / 2, y1, cz - rz * w / 2, fu[0], fv[1]]];
         for (const k of [0, 1, 2, 0, 2, 3]) { const v = q[k]; b.pos.push(v[0], v[1], v[2]); b.uv.push(v[3], v[4]); b.col.push(1, 1, 1); b.shade.push(sp.shade); }
       });

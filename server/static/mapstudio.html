@@ -1163,7 +1163,8 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
   function changed() { listeners.forEach((f) => { try { f(); } catch (e) {} }); }
 
   // the files the player picked: ART and RFF files, anything else is ignored
-  async function load(fileList) {
+  async function load(fileList, opts) {
+    opts = opts || {};
     const files = [...fileList];
     const arts = files.filter((f) => /\.art$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
     const rff = files.find((f) => /^blood\.rff$/i.test(f.name)) || files.find((f) => /\.rff$/i.test(f.name) && !/^sounds\.rff$/i.test(f.name));
@@ -1194,11 +1195,11 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
         for (const [k, v] of r.sfx) sfxs.set(k, v);
         for (const [k, v] of r.raw) raws.set(k, v);
         report.sounds = r.sfx.size;
-        await dbPut('sounds', { sfx: [...r.sfx], raw: [...r.raw] });
+        if (opts.keep !== false) await dbPut('sounds', { sfx: [...r.sfx], raw: [...r.raw] });
       } catch (e) { report.problems.push(srff.name + ': ' + e.message); }
     }
-    // keep what we have together with what was kept before
-    try {
+    // keep what we have together with what was kept before (not when they come from the game's own storage)
+    if (opts.keep !== false) try {
       const old = (await dbGet('game')) || { arts: [] };
       const names = new Set(saved.arts.map((a) => a.name));
       const merged = { arts: old.arts.filter((a) => !names.has(a.name)).concat(saved.arts), pal: saved.pal || old.pal || null, plu: saved.plu || old.plu || null, seq: saved.seq || old.seq || null, qav: saved.qav || old.qav || null };
@@ -1206,6 +1207,84 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
     } catch (e) { report.problems.push('Could not keep the files in this browser (' + e.message + ')'); }
     changed();
     return report;
+  }
+
+  // The browser game on the same site (/play/, platform/Web) keeps the player's Blood folder in IndexedDB:
+  // Emscripten's IDBFS, database "/notblood", store FILE_DATA, keys "/notblood/<path>", values { contents }.
+  // Read the ART and RFF files from there, without copying them; null when the game has none here.
+  function fromBrowserGame() {
+    return new Promise((resolve) => {
+      let rq;
+      try { rq = indexedDB.open('/notblood', 21); } catch (e) { resolve(null); return; }
+      // no such database: don't make one (that would be an empty store for the game)
+      rq.onupgradeneeded = () => { try { rq.transaction.abort(); } catch (e) { /* aborting */ } };
+      rq.onerror = () => resolve(null);
+      rq.onblocked = () => resolve(null);
+      rq.onsuccess = () => {
+        const d = rq.result;
+        if (!d.objectStoreNames.contains('FILE_DATA')) { d.close(); resolve(null); return; }
+        const want = (k) => /\/(tiles\d{3}\.art|blood\.rff|sounds\.rff)$/i.test(String(k));
+        const t = d.transaction('FILE_DATA'), st = t.objectStore('FILE_DATA'), files = [];
+        const kr = st.getAllKeys();
+        kr.onsuccess = () => {
+          const keys = kr.result.filter(want);
+          if (!keys.length) { d.close(); resolve(null); return; }
+          let left = keys.length;
+          for (const k of keys) {
+            const g = st.get(k);
+            g.onsuccess = () => {
+              const v = g.result, c = v && v.contents;
+              if (c && c.length) files.push(new File([c instanceof Uint8Array ? c : new Uint8Array(c)], String(k).split('/').pop().toUpperCase()));
+              if (--left === 0) { d.close(); resolve(files.length ? files : null); }
+            };
+            g.onerror = () => { if (--left === 0) { d.close(); resolve(files.length ? files : null); } };
+          }
+        };
+        kr.onerror = () => { d.close(); resolve(null); };
+      };
+    });
+  }
+  // The game files from a zip on the server (the owner's /playnow/blood.zip): only the ART and RFF files are
+  // unpacked (stored or deflated, with the browser's own DecompressionStream)
+  async function fromZip(buf) {
+    const b = new Uint8Array(buf), dv = new DataView(buf);
+    let e = -1;
+    for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) throw new Error('not a zip file');
+    let n = dv.getUint16(e + 10, true), at = dv.getUint32(e + 16, true);
+    const files = [];
+    for (let k = 0; k < n && dv.getUint32(at, true) === 0x02014b50; k++) {
+      const method = dv.getUint16(at + 10, true), csize = dv.getUint32(at + 20, true), nl = dv.getUint16(at + 28, true), xl = dv.getUint16(at + 30, true), cl = dv.getUint16(at + 32, true), local = dv.getUint32(at + 42, true);
+      const name = new TextDecoder().decode(b.subarray(at + 46, at + 46 + nl)), base = name.split('/').pop();
+      at += 46 + nl + xl + cl;
+      if (!/^(tiles\d{3}\.art|blood\.rff|sounds\.rff)$/i.test(base)) continue;
+      const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true), data = b.subarray(start, start + csize);
+      let out;
+      if (method === 0) out = data;
+      else if (method === 8 && typeof DecompressionStream !== 'undefined') out = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      else continue;
+      files.push(new File([out], base.toUpperCase()));
+    }
+    return files;
+  }
+  async function loadFromUrl(url, onProgress) {
+    const r = await fetch(url, { credentials: 'same-origin' });
+    if (!r.ok) throw new Error('the server said ' + r.status);
+    let buf;
+    const total = +r.headers.get('Content-Length') || 0;
+    if (r.body && onProgress && total) {
+      const parts = []; let got = 0; const rd = r.body.getReader();
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onProgress(got / total); }
+      buf = await new Blob(parts).arrayBuffer();
+    } else buf = await r.arrayBuffer();
+    const files = await fromZip(buf);
+    if (!files.length) throw new Error('no TILES*.ART or BLOOD.RFF in it');
+    return load(files);
+  }
+  async function loadFromBrowserGame() {
+    const files = await fromBrowserGame();
+    if (!files) return null;
+    return load(files, { keep: false });
   }
 
   async function restore() {
@@ -1291,7 +1370,7 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
   }
 
   root.GameFiles = {
-    load, restore, forget, addArt, readRff, readSounds, tileImage, seq, qav, sound,
+    load, restore, forget, fromBrowserGame, loadFromBrowserGame, fromZip, loadFromUrl, addArt, readRff, readSounds, tileImage, seq, qav, sound,
     hasSounds: () => sfxs.size > 0,
     addSounds(r) { for (const [k, v] of r.sfx) sfxs.set(k, v); for (const [k, v] of r.raw) raws.set(k, v); },
     seqIds: () => [...seqs.keys()].sort((a, b) => a - b), qavIds: () => [...qavs.keys()].sort((a, b) => a - b),
@@ -1477,7 +1556,8 @@ kbd { background: #2a2224; border: 1px solid var(--line); border-radius: 4px; pa
       const bt = batch(sp.picnum, 'm');
       const a = (sp.ang & 2047) / 2048 * Math.PI * 2;
       const c = [1, 1, 1];
-      const fu = (sp.cstat & 4) ? [t.w, 0] : [0, t.w], fv = (sp.cstat & 8) ? [0, t.h] : [t.h, 0];
+      // the picture's left edge is on the viewer's left, as the game draws it (the other way round it reads mirrored)
+      const fu = (sp.cstat & 4) ? [0, t.w] : [t.w, 0], fv = (sp.cstat & 8) ? [0, t.h] : [t.h, 0];
       if ((sp.cstat & 48) === 16) { // wall sprite: stands along the line across its angle
         const dx = -Math.sin(a) * w / 2, dy = Math.cos(a) * w / 2;
         const zb = (sp.cstat & 128) ? sp.z + h * Z / 2 : sp.z, zt = zb - h * Z;
@@ -1994,7 +2074,7 @@ void main() {
         const y1 = y0 + h;
         let b = out.get(pic);
         if (!b) out.set(pic, b = { pic, see: true, pos: [], uv: [], col: [], shade: [] });
-        const fu = flipX ? [t.w - 0.01, 0] : [0, t.w - 0.01], fv = (sp.cstat & 8) ? [0, t.h - 0.01] : [t.h - 0.01, 0];
+        const fu = flipX ? [0, t.w - 0.01] : [t.w - 0.01, 0], fv = (sp.cstat & 8) ? [0, t.h - 0.01] : [t.h - 0.01, 0];
         const q = [[cx - rx * w / 2, y0, cz - rz * w / 2, fu[0], fv[0]], [cx + rx * w / 2, y0, cz + rz * w / 2, fu[1], fv[0]], [cx + rx * w / 2, y1, cz + rz * w / 2, fu[1], fv[1]], [cx - rx * w / 2, y1, cz - rz * w / 2, fu[0], fv[1]]];
         for (const k of [0, 1, 2, 0, 2, 3]) { const v = q[k]; b.pos.push(v[0], v[1], v[2]); b.uv.push(v[3], v[4]); b.col.push(1, 1, 1); b.shade.push(sp.shade); }
       });
@@ -3420,9 +3500,16 @@ void main() {
     'exit sign': [761, 'wall', 0], 'danger sign': [933, 'wall', 0], 'scythe': [1080, 'wall', 0], 'boarded planks': [1142, 'wall', 0], 'fountain spray': [1014, 'face', 0],
     'weapon rack': [714, 'wall', 0], 'round window': [676, 'wall', 0],
   };
+  // How big each one is and how it stands, as Blood's own maps place it: the median repeat over the 55 levels in
+  // BLOOD.RFF and the 22 test maps in notblood.pk3 (numbers only), and how most of them stand (face, wall, floor).
+  // The few never placed as sprites there have sizes chosen to stand at a believable height next to Caleb.
+  const DECOR_SIZE = { 534: [64, 48, 'face'], 535: [64, 48, 'face'], 536: [144, 144, 'face'], 537: [40, 40, 'face'], 540: [64, 64, 'face'], 541: [120, 128, 'face'], 542: [64, 64, 'face'], 543: [64, 64, 'face'], 544: [72, 72, 'face'], 545: [64, 64, 'face'], 546: [32, 104, 'face'], 547: [64, 64, 'face'], 561: [88, 88, 'face'], 563: [56, 48, 'face'], 564: [64, 64, 'face'], 572: [56, 48, 'face'], 576: [64, 64, 'wall'], 578: [64, 64, 'wall'], 584: [48, 48, 'face'], 601: [32, 32, 'face'], 604: [64, 64, 'face'], 608: [56, 64, 'face'], 610: [42, 42, 'wall'], 611: [56, 56, 'wall'], 613: [48, 40, 'wall'], 617: [56, 56, 'wall'], 622: [72, 72, 'wall'], 624: [8, 8, 'face'], 626: [88, 24, 'wall'], 628: [64, 64, 'face'], 631: [56, 56, 'face'], 633: [64, 64, 'wall'], 634: [56, 56, 'wall'], 642: [40, 40, 'face'], 648: [96, 96, 'face'], 649: [32, 48, 'face'], 672: [48, 64, 'face'], 676: [40, 40, 'wall'], 678: [32, 32, 'face'], 680: [40, 40, 'face'], 682: [32, 32, 'face'], 683: [48, 48, 'face'], 684: [64, 64, 'face'], 693: [48, 48, 'face'], 701: [64, 64, 'face'], 702: [40, 40, 'face'], 703: [64, 64, 'face'], 704: [64, 64, 'face'], 706: [64, 64, 'face'], 707: [56, 56, 'face'], 710: [48, 48, 'wall'], 714: [64, 64, 'wall'], 715: [112, 112, 'face'], 716: [35, 36, 'wall'], 720: [56, 56, 'face'], 731: [56, 64, 'floor'], 739: [48, 48, 'face'], 758: [40, 40, 'face'], 759: [48, 40, 'face'], 761: [64, 64, 'wall'], 908: [64, 64, 'face'], 916: [64, 64, 'face'], 925: [64, 64, 'face'], 926: [64, 64, 'floor'], 933: [40, 40, 'wall'], 944: [56, 56, 'face'], 948: [48, 48, 'wall'], 1009: [64, 64, 'face'], 1013: [64, 64, 'face'], 1014: [96, 96, 'face'], 1044: [50, 64, 'wall'], 1069: [32, 32, 'wall'], 1080: [24, 24, 'wall'], 1087: [32, 32, 'wall'], 1142: [32, 32, 'wall'], 1159: [40, 40, 'face'] };
+  // drawn by the game as 3D voxel models (picanm view type 6, 7 spins): they turn with the sprite's angle
+  const VOXEL = new Set([925, 701, 704, 706, 703, 678, 1159, 758, 1142, 916]);
   for (const n of Object.keys(DECOR)) {
-    const [tile, face, block] = DECOR[n];
-    add([n], 0, { group: 'Decoration', stat: 0, cstat: (face === 'wall' ? 16 + 64 : face === 'floor' ? 32 : 0) | (block ? 1 : 0), x: false, tile, xr: 64, yr: 64, decor: true, face });
+    const [tile, face0, block] = DECOR[n];
+    const [xr, yr, face] = DECOR_SIZE[tile] || [64, 64, face0];
+    add([n], 0, { group: 'Decoration', stat: 0, cstat: (face === 'wall' ? 16 + 64 : face === 'floor' ? 32 : 0) | (block && face === 'face' ? 1 : 0), x: false, tile, xr, yr, decor: true, face, voxel: VOXEL.has(tile) });
   }
 
   // switch pictures: the off picture; the on picture is the next tile
@@ -6595,7 +6682,8 @@ void main() {
         if (ANG[f] !== undefined) ang = ANG[f];
         else if (f === 'center' || f === 'room' || f === 'middle') { const c = G.polyCentroid(pos.room.poly || [[0, 0]]); ang = angOf(c[0] - pos.p[0], c[1] - pos.p[1]); }
         else this.err(at, `"facing": "${f}" should be north, south, east, west (or ne, nw, se, sw, center)`);
-      } else if (def.dude || def.start) {
+      } else if (def.dude || def.start || def.voxel) {
+        // monsters, starts and 3D (voxel) decorations face the middle of their room unless told otherwise
         const c = pos.room.poly ? G.polyCentroid(pos.room.poly) : pos.p;
         if (Math.hypot(c[0] - pos.p[0], c[1] - pos.p[1]) > 64) ang = angOf(c[0] - pos.p[0], c[1] - pos.p[1]);
       }
@@ -7777,7 +7865,7 @@ window.MSExamples = {"demo":{"name":"demo","title":"Map Studio demo","mode":"sin
       clear: (m) => (m === 'walk' ? (hasSky ? [0.13, 0.15, 0.22] : [0.05, 0.03, 0.035]) : [0.1, 0.07, 0.08]),
       help: (m, textured) => (m === 'walk'
         ? 'WASD move · mouse: click, then look (Esc frees it) · click or Ctrl: shoot · E use · Space jump · Shift run · M monsters' + (opts.onEdit ? ' · look at a floor, ceiling or wall: PgUp/PgDn raise or lower, [ ] texture, T what it is' : '')
-        : 'Drag to turn, scroll or pinch to zoom. Walls facing you are left out so you see in; Walk shows everything.') + (textured ? '' : ' · Game files (top right) give the real textures.'),
+        : 'Drag to turn, scroll or pinch to zoom. Walls facing you are left out so you see in; Walk shows everything.') + (textured ? '' : ' · No Blood files yet: play the game at /play/ once in this browser, or use Game files (top right), for the real textures.'),
       spriteFilter: (sp) => sp.statnum !== 10 || isDude(sp),
       onFire: () => fire(),
       onKey: (e, a) => {
@@ -9230,7 +9318,22 @@ window.MSExamples = {"demo":{"name":"demo","title":"Map Studio demo","mode":"sin
   $('cMonsters').onchange = () => { st.monsters = $('cMonsters').checked; };
 
   // ---- game files -----------------------------------------------------------------------------------------
-  $('bGame').onclick = () => $('fGame').click();
+  // Game files: the owner's copy on this server (/playnow/blood.zip, after its password), or pick them
+  $('bGame').onclick = async () => {
+    if (/^https?:/.test(location.protocol) && !(GF && GF.ready())) {
+      let ok = false;
+      try { ok = (await fetch('/playnow/blood.zip', { method: 'HEAD', credentials: 'same-origin' })).ok; } catch (e) { ok = false; }
+      if (ok && confirm('Load the Blood files from this server (the owner\'s copy)? They stay in this browser.')) {
+        try {
+          await GF.loadFromUrl('/playnow/blood.zip', (f) => toast(`Downloading the Blood files… ${Math.round(f * 100)}%`));
+          toast(`Game files: ${GF.tileCount()} tiles${GF.hasSounds() ? ', sounds' : ''}`);
+        } catch (e) { toast('Could not load them: ' + e.message); }
+        gameState(); return;
+      }
+    }
+    toast('Pick TILES000.ART–TILES017.ART, BLOOD.RFF and SOUNDS.RFF from your Blood folder (or play the game at /play/ once: Map Studio then uses its files)');
+    $('fGame').click();
+  };
   $('fGame').onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = '';
     if (!files.length) return;
@@ -9238,7 +9341,7 @@ window.MSExamples = {"demo":{"name":"demo","title":"Map Studio demo","mode":"sin
     catch (err) { toast('Could not read them: ' + err.message); }
     gameState();
   };
-  function gameState() { $('bGame').classList.toggle('on', !!(GF && GF.ready())); $('bGame').textContent = GF && GF.ready() ? 'Game files ✓' : 'Game files'; const t = $('pTex'); if (t.classList.contains('on')) renderTextures(); }
+  function gameState() { $('bGame').classList.toggle('on', !!(GF && GF.ready())); if (GF && GF.ready()) $('bGame').classList.remove('primary'); $('bGame').textContent = GF && GF.ready() ? 'Game files ✓' : 'Game files'; const t = $('pTex'); if (t.classList.contains('on')) renderTextures(); }
 
   // ---- 3D and walking -------------------------------------------------------------------------------------
   function playableMap() {
@@ -9374,7 +9477,17 @@ window.MSExamples = {"demo":{"name":"demo","title":"Map Studio demo","mode":"sin
   setTool('select');
   resize();
   load(start);
-  if (GF && GF.restore) GF.restore().then(gameState).catch(() => {});
+  // the real textures, animations and sounds: what this browser kept, or else the Blood folder the browser
+  // game on this site (/play/) already has
+  (async () => {
+    if (!GF) return;
+    try { await GF.restore(); } catch (e) { /* nothing kept */ }
+    if (!(GF.ready() && GF.hasSounds && GF.hasSounds()) && GF.loadFromBrowserGame) {
+      try { const r = await GF.loadFromBrowserGame(); if (r && GF.ready()) toast(`Real textures: using the Blood files of the game in this browser (${GF.tileCount()} tiles${GF.hasSounds() ? ', sounds' : ''})`); } catch (e) { /* no game here */ }
+    }
+    gameState();
+    if (!GF.ready()) $('bGame').classList.add('primary');
+  })();
   if (GF && GF.onChange) GF.onChange(gameState);
   // for tests and agents driving the page
   window.MapStudio = { st, load, edit, compile, select, pick, setTool, toScreen, toWorld, openWalk, open3d, fit, goTo, getAt, rename, undo, redo, useTool };

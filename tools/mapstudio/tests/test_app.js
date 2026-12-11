@@ -116,6 +116,18 @@ const server = http.createServer((q, s) => {
     assert.strictEqual(await p.evaluate(() => FullEditor.current().walls.map((w) => w.xrepeat).join(',')), '64,32,64,32');
     await p.evaluate(() => FullEditor.close());
 
+    // the Blood folder the browser game keeps (IndexedDB "/notblood", Emscripten's IDBFS) is read without picking
+    const fromGame = await p.evaluate(async () => {
+      const art = new Uint8Array(16 + 8 + 4), dv = new DataView(art.buffer);
+      dv.setInt32(0, 1, true); dv.setInt32(4, 1, true); dv.setInt32(8, 7, true); dv.setInt32(12, 7, true); dv.setInt16(16, 2, true); dv.setInt16(18, 2, true);
+      art.set([1, 2, 3, 4], 24);
+      await new Promise((res, rej) => { const rq = indexedDB.open('/notblood', 21); rq.onupgradeneeded = () => rq.result.createObjectStore('FILE_DATA'); rq.onsuccess = () => { const t = rq.result.transaction('FILE_DATA', 'readwrite'); t.objectStore('FILE_DATA').put({ timestamp: new Date(), mode: 33206, contents: art }, '/notblood/TILES000.ART'); t.oncomplete = () => { rq.result.close(); res(); }; t.onerror = rej; }; rq.onerror = rej; });
+      const files = await GameFiles.fromBrowserGame();
+      await GameFiles.loadFromBrowserGame();
+      return { names: files.map((f) => f.name), tile7: !!GameFiles.tile(7) };
+    });
+    assert.deepStrictEqual(fromGame, { names: ['TILES000.ART'], tile7: true }, 'the browser game\'s files are used');
+
     // the one-file build loads too
     const one = path.join(__dirname, '..', 'dist', 'MapStudio.html');
     if (fs.existsSync(one)) {

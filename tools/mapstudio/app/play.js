@@ -147,7 +147,7 @@
       clear: (m) => (m === 'walk' ? (hasSky ? [0.13, 0.15, 0.22] : [0.05, 0.03, 0.035]) : [0.1, 0.07, 0.08]),
       help: (m, textured) => (m === 'walk'
         ? 'WASD move · mouse: click, then look (Esc frees it) · click or Ctrl: shoot · E use · Space jump · Shift run · M monsters' + (opts.onEdit ? ' · look at a floor, ceiling or wall: PgUp/PgDn raise or lower, [ ] texture, T what it is' : '')
-        : 'Drag to turn, scroll or pinch to zoom. Walls facing you are left out so you see in; Walk shows everything.') + (textured ? '' : ' · Game files (top right) give the real textures.'),
+        : 'Drag to turn, scroll or pinch to zoom. Walls facing you are left out so you see in; Walk shows everything.') + (textured ? '' : ' · No Blood files yet: play the game at /play/ once in this browser, or use Game files (top right), for the real textures.'),
       spriteFilter: (sp) => sp.statnum !== 10 || isDude(sp),
       onFire: () => fire(),
       onKey: (e, a) => {

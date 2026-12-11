@@ -147,7 +147,8 @@
   function changed() { listeners.forEach((f) => { try { f(); } catch (e) {} }); }
 
   // the files the player picked: ART and RFF files, anything else is ignored
-  async function load(fileList) {
+  async function load(fileList, opts) {
+    opts = opts || {};
     const files = [...fileList];
     const arts = files.filter((f) => /\.art$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
     const rff = files.find((f) => /^blood\.rff$/i.test(f.name)) || files.find((f) => /\.rff$/i.test(f.name) && !/^sounds\.rff$/i.test(f.name));
@@ -178,11 +179,11 @@
         for (const [k, v] of r.sfx) sfxs.set(k, v);
         for (const [k, v] of r.raw) raws.set(k, v);
         report.sounds = r.sfx.size;
-        await dbPut('sounds', { sfx: [...r.sfx], raw: [...r.raw] });
+        if (opts.keep !== false) await dbPut('sounds', { sfx: [...r.sfx], raw: [...r.raw] });
       } catch (e) { report.problems.push(srff.name + ': ' + e.message); }
     }
-    // keep what we have together with what was kept before
-    try {
+    // keep what we have together with what was kept before (not when they come from the game's own storage)
+    if (opts.keep !== false) try {
       const old = (await dbGet('game')) || { arts: [] };
       const names = new Set(saved.arts.map((a) => a.name));
       const merged = { arts: old.arts.filter((a) => !names.has(a.name)).concat(saved.arts), pal: saved.pal || old.pal || null, plu: saved.plu || old.plu || null, seq: saved.seq || old.seq || null, qav: saved.qav || old.qav || null };
@@ -190,6 +191,84 @@
     } catch (e) { report.problems.push('Could not keep the files in this browser (' + e.message + ')'); }
     changed();
     return report;
+  }
+
+  // The browser game on the same site (/play/, platform/Web) keeps the player's Blood folder in IndexedDB:
+  // Emscripten's IDBFS, database "/notblood", store FILE_DATA, keys "/notblood/<path>", values { contents }.
+  // Read the ART and RFF files from there, without copying them; null when the game has none here.
+  function fromBrowserGame() {
+    return new Promise((resolve) => {
+      let rq;
+      try { rq = indexedDB.open('/notblood', 21); } catch (e) { resolve(null); return; }
+      // no such database: don't make one (that would be an empty store for the game)
+      rq.onupgradeneeded = () => { try { rq.transaction.abort(); } catch (e) { /* aborting */ } };
+      rq.onerror = () => resolve(null);
+      rq.onblocked = () => resolve(null);
+      rq.onsuccess = () => {
+        const d = rq.result;
+        if (!d.objectStoreNames.contains('FILE_DATA')) { d.close(); resolve(null); return; }
+        const want = (k) => /\/(tiles\d{3}\.art|blood\.rff|sounds\.rff)$/i.test(String(k));
+        const t = d.transaction('FILE_DATA'), st = t.objectStore('FILE_DATA'), files = [];
+        const kr = st.getAllKeys();
+        kr.onsuccess = () => {
+          const keys = kr.result.filter(want);
+          if (!keys.length) { d.close(); resolve(null); return; }
+          let left = keys.length;
+          for (const k of keys) {
+            const g = st.get(k);
+            g.onsuccess = () => {
+              const v = g.result, c = v && v.contents;
+              if (c && c.length) files.push(new File([c instanceof Uint8Array ? c : new Uint8Array(c)], String(k).split('/').pop().toUpperCase()));
+              if (--left === 0) { d.close(); resolve(files.length ? files : null); }
+            };
+            g.onerror = () => { if (--left === 0) { d.close(); resolve(files.length ? files : null); } };
+          }
+        };
+        kr.onerror = () => { d.close(); resolve(null); };
+      };
+    });
+  }
+  // The game files from a zip on the server (the owner's /playnow/blood.zip): only the ART and RFF files are
+  // unpacked (stored or deflated, with the browser's own DecompressionStream)
+  async function fromZip(buf) {
+    const b = new Uint8Array(buf), dv = new DataView(buf);
+    let e = -1;
+    for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) throw new Error('not a zip file');
+    let n = dv.getUint16(e + 10, true), at = dv.getUint32(e + 16, true);
+    const files = [];
+    for (let k = 0; k < n && dv.getUint32(at, true) === 0x02014b50; k++) {
+      const method = dv.getUint16(at + 10, true), csize = dv.getUint32(at + 20, true), nl = dv.getUint16(at + 28, true), xl = dv.getUint16(at + 30, true), cl = dv.getUint16(at + 32, true), local = dv.getUint32(at + 42, true);
+      const name = new TextDecoder().decode(b.subarray(at + 46, at + 46 + nl)), base = name.split('/').pop();
+      at += 46 + nl + xl + cl;
+      if (!/^(tiles\d{3}\.art|blood\.rff|sounds\.rff)$/i.test(base)) continue;
+      const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true), data = b.subarray(start, start + csize);
+      let out;
+      if (method === 0) out = data;
+      else if (method === 8 && typeof DecompressionStream !== 'undefined') out = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      else continue;
+      files.push(new File([out], base.toUpperCase()));
+    }
+    return files;
+  }
+  async function loadFromUrl(url, onProgress) {
+    const r = await fetch(url, { credentials: 'same-origin' });
+    if (!r.ok) throw new Error('the server said ' + r.status);
+    let buf;
+    const total = +r.headers.get('Content-Length') || 0;
+    if (r.body && onProgress && total) {
+      const parts = []; let got = 0; const rd = r.body.getReader();
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onProgress(got / total); }
+      buf = await new Blob(parts).arrayBuffer();
+    } else buf = await r.arrayBuffer();
+    const files = await fromZip(buf);
+    if (!files.length) throw new Error('no TILES*.ART or BLOOD.RFF in it');
+    return load(files);
+  }
+  async function loadFromBrowserGame() {
+    const files = await fromBrowserGame();
+    if (!files) return null;
+    return load(files, { keep: false });
   }
 
   async function restore() {
@@ -275,7 +354,7 @@
   }
 
   root.GameFiles = {
-    load, restore, forget, addArt, readRff, readSounds, tileImage, seq, qav, sound,
+    load, restore, forget, fromBrowserGame, loadFromBrowserGame, fromZip, loadFromUrl, addArt, readRff, readSounds, tileImage, seq, qav, sound,
     hasSounds: () => sfxs.size > 0,
     addSounds(r) { for (const [k, v] of r.sfx) sfxs.set(k, v); for (const [k, v] of r.raw) raws.set(k, v); },
     seqIds: () => [...seqs.keys()].sort((a, b) => a - b), qavIds: () => [...qavs.keys()].sort((a, b) => a - b),

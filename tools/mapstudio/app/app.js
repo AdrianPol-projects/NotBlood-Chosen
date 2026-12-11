@@ -1215,7 +1215,22 @@
   $('cMonsters').onchange = () => { st.monsters = $('cMonsters').checked; };
 
   // ---- game files -----------------------------------------------------------------------------------------
-  $('bGame').onclick = () => $('fGame').click();
+  // Game files: the owner's copy on this server (/playnow/blood.zip, after its password), or pick them
+  $('bGame').onclick = async () => {
+    if (/^https?:/.test(location.protocol) && !(GF && GF.ready())) {
+      let ok = false;
+      try { ok = (await fetch('/playnow/blood.zip', { method: 'HEAD', credentials: 'same-origin' })).ok; } catch (e) { ok = false; }
+      if (ok && confirm('Load the Blood files from this server (the owner\'s copy)? They stay in this browser.')) {
+        try {
+          await GF.loadFromUrl('/playnow/blood.zip', (f) => toast(`Downloading the Blood files… ${Math.round(f * 100)}%`));
+          toast(`Game files: ${GF.tileCount()} tiles${GF.hasSounds() ? ', sounds' : ''}`);
+        } catch (e) { toast('Could not load them: ' + e.message); }
+        gameState(); return;
+      }
+    }
+    toast('Pick TILES000.ART–TILES017.ART, BLOOD.RFF and SOUNDS.RFF from your Blood folder (or play the game at /play/ once: Map Studio then uses its files)');
+    $('fGame').click();
+  };
   $('fGame').onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = '';
     if (!files.length) return;
@@ -1223,7 +1238,7 @@
     catch (err) { toast('Could not read them: ' + err.message); }
     gameState();
   };
-  function gameState() { $('bGame').classList.toggle('on', !!(GF && GF.ready())); $('bGame').textContent = GF && GF.ready() ? 'Game files ✓' : 'Game files'; const t = $('pTex'); if (t.classList.contains('on')) renderTextures(); }
+  function gameState() { $('bGame').classList.toggle('on', !!(GF && GF.ready())); if (GF && GF.ready()) $('bGame').classList.remove('primary'); $('bGame').textContent = GF && GF.ready() ? 'Game files ✓' : 'Game files'; const t = $('pTex'); if (t.classList.contains('on')) renderTextures(); }
 
   // ---- 3D and walking -------------------------------------------------------------------------------------
   function playableMap() {
@@ -1359,7 +1374,17 @@
   setTool('select');
   resize();
   load(start);
-  if (GF && GF.restore) GF.restore().then(gameState).catch(() => {});
+  // the real textures, animations and sounds: what this browser kept, or else the Blood folder the browser
+  // game on this site (/play/) already has
+  (async () => {
+    if (!GF) return;
+    try { await GF.restore(); } catch (e) { /* nothing kept */ }
+    if (!(GF.ready() && GF.hasSounds && GF.hasSounds()) && GF.loadFromBrowserGame) {
+      try { const r = await GF.loadFromBrowserGame(); if (r && GF.ready()) toast(`Real textures: using the Blood files of the game in this browser (${GF.tileCount()} tiles${GF.hasSounds() ? ', sounds' : ''})`); } catch (e) { /* no game here */ }
+    }
+    gameState();
+    if (!GF.ready()) $('bGame').classList.add('primary');
+  })();
   if (GF && GF.onChange) GF.onChange(gameState);
   // for tests and agents driving the page
   window.MapStudio = { st, load, edit, compile, select, pick, setTool, toScreen, toWorld, openWalk, open3d, fit, goTo, getAt, rename, undo, redo, useTool };
