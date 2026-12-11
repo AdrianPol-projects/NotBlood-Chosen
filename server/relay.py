@@ -1045,7 +1045,9 @@ async def mcp_proxy(request):
     headers = {k: v for k, v in request.headers.items()
                if k.lower() in ("content-type", "accept", "authorization", "mcp-session-id", "mcp-protocol-version")}
     headers["X-Forwarded-Host"] = request.host
-    headers["X-Forwarded-Proto"] = "https" if request.secure or request.headers.get("X-Forwarded-Proto") == "https" else "http"
+    # behind a Cloudflare tunnel the relay sees plain http; Cloudflare says how the visitor came (CF-Visitor)
+    https = request.secure or request.headers.get("X-Forwarded-Proto") == "https" or '"https"' in request.headers.get("CF-Visitor", "")
+    headers["X-Forwarded-Proto"] = "https" if https else "http"
     try:
         async with http.request(request.method, "http://127.0.0.1:%d%s" % (MCP_PORT, request.path_qs), data=body, headers=headers) as r:
             data = await r.read()
