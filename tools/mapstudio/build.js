@@ -23,7 +23,19 @@ html = html.replace(/<script src="([^"]+)"><\/script>/g, (m, src) => {
 fs.mkdirSync(path.join(here, 'dist'), { recursive: true });
 const out = path.join(here, 'dist', 'MapStudio.html');
 fs.writeFileSync(out, html);
+// the relay runs the MCP server for agents at /mcp: the files it needs, in the same layout under server/mcp
+const mcpRoot = path.join(here, '..', '..', 'server', 'mcp');
+if (fs.existsSync(path.join(here, '..', '..', 'server'))) {
+  fs.rmSync(mcpRoot, { recursive: true, force: true });
+  const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); };
+  copy(path.join(here, 'bin', 'msmap-mcp.js'), path.join(mcpRoot, 'mapstudio', 'bin', 'msmap-mcp.js'));
+  copy(path.join(here, 'AGENTS.md'), path.join(mcpRoot, 'mapstudio', 'AGENTS.md'));
+  for (const f of fs.readdirSync(path.join(here, 'lib'))) if (f.endsWith('.js')) copy(path.join(here, 'lib', f), path.join(mcpRoot, 'mapstudio', 'lib', f));
+  for (const f of fs.readdirSync(path.join(here, 'examples'))) if (f.endsWith('.json')) copy(path.join(here, 'examples', f), path.join(mcpRoot, 'mapstudio', 'examples', f));
+  for (const f of ['mapfile.js', 'blooddata.js']) copy(path.join(here, '..', 'mapeditor', f), path.join(mcpRoot, 'mapeditor', f));
+  fs.writeFileSync(path.join(mcpRoot, 'README.md'), '# Made by tools/mapstudio/build.js: the Map Studio MCP server the relay runs at /mcp. Don\'t edit here.\n');
+}
 // the relay serves it at /mapstudio
 const relay = path.join(here, '..', '..', 'server', 'static', 'mapstudio.html');
 if (fs.existsSync(path.dirname(relay))) fs.writeFileSync(relay, html);
-console.log(`wrote app/examples.js, server/static/mapstudio.html and ${path.relative(process.cwd(), out)} (${Math.round(html.length / 1024)} KB)`);
+console.log(`wrote app/examples.js, server/static/mapstudio.html, server/mcp/ and ${path.relative(process.cwd(), out)} (${Math.round(html.length / 1024)} KB)`);

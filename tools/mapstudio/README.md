@@ -134,6 +134,11 @@ To add it to Claude Code:
 claude mcp add blood-maps -- node /path/to/NotBlood-Chosen/tools/mapstudio/bin/msmap-mcp.js
 ```
 
+**From a NotBlood server, nothing to install:** every relay runs it at `/mcp` (see SERVER.md):
+`claude mcp add --transport http blood-maps https://blood.pi-mole.com/mcp`. Over HTTP the tools take scripts and
+maps in the request and answer with download links for the `.MAP` and its picture. `node bin/msmap-mcp.js --http 8091`
+runs that mode yourself.
+
 ## In the real game, automatically (Linux)
 
 `tools/gametest.js` runs NotBlood on a virtual screen. It loads a map, puts Caleb somewhere, presses

@@ -59,7 +59,24 @@ Pages and installing as an app need **https**. A Cloudflare tunnel or Caddy with
 
 `http://<server>/mapstudio` is Blood Map Studio ([tools/mapstudio](tools/mapstudio/README.md)): maps described as rooms, doors, links and templates, checked, walked in 3D. Its **In the game** button hands the map to the browser version of the game on the same server (`/play/?testmap=1`), which starts it with your Blood files already in that browser. Like the map maker it needs no key.
 
-## What you need
+## Map Studio for AI agents at /mcp
+
+`https://<server>/mcp` is Map Studio's MCP server, for AI agents that make maps (Claude Code, Claude Desktop, or
+any client that speaks MCP over HTTP). Add it once instead of setting up the tools on every computer:
+
+```sh
+claude mcp add --transport http blood-maps https://<server>/mcp
+```
+
+- **Files:** it never reads or writes the server's files. Scripts and maps come in the request, and what it
+  builds is kept in memory for two hours behind download links (`/mcp/files/...`).
+- **Load on the server:** 120 requests a minute from one address, at most 4 MB a request. Node.js runs it inside
+  the relay's container.
+- **A token:** put `MSMAP_MCP_TOKEN=<token>` in `server.env` to require one, then add the server with
+  `--header "Authorization: Bearer <token>"`.
+- **Turning it off:** `MAPSTUDIO_MCP=0` in `server.env`.
+
+
 
 - A machine that stays on: Linux, macOS, Windows with WSL, or a Raspberry Pi.
 - **Docker** with the compose plugin (recommended), or Python 3.10+ with `pip install aiohttp`.

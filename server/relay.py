@@ -33,6 +33,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import struct
 import time
 from collections import deque
@@ -973,6 +974,88 @@ async def mapstudio(request):
     return web.FileResponse(STATIC_DIR / "mapstudio.html", headers={"Cache-Control": "no-cache"})
 
 
+# ---- /mcp: Map Studio's MCP server for AI agents -------------------------------------------------------------
+# tools/mapstudio/bin/msmap-mcp.js (copied to server/mcp by tools/mapstudio/build.js) runs next to the relay
+# on 127.0.0.1 and the relay passes /mcp to it: an agent adds https://<server>/mcp as an MCP server (HTTP).
+# It takes scripts and maps in the request and keeps what it builds in memory behind /mcp/files/ links; it
+# never reads or writes the server's files. MSMAP_MCP_TOKEN in server.env makes it need a token; MAPSTUDIO_MCP=0
+# turns it off.
+MCP_ENABLED = os.environ.get("MAPSTUDIO_MCP", "1") != "0"
+MCP_PORT = int(os.environ.get("MAPSTUDIO_MCP_PORT", "8091"))
+MCP_SCRIPT = Path(__file__).resolve().parent / "mcp" / "mapstudio" / "bin" / "msmap-mcp.js"
+MCP_MAX_BODY = 4 * 1024 * 1024
+MCP_RATE = 120            # requests a minute from one address
+mcp_hits = {}
+
+
+async def mcp_keep_running(app):
+    while True:
+        try:
+            proc = await asyncio.create_subprocess_exec("node", str(MCP_SCRIPT), "--http", str(MCP_PORT), "--host", "127.0.0.1",
+                                                        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
+            app["mcp"]["proc"] = proc
+            code = await proc.wait()
+            logging.warning("Map Studio MCP server stopped (exit %s); starting it again", code)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - keep the relay running whatever happens to it
+            logging.warning("Map Studio MCP server could not start: %s", e)
+        await asyncio.sleep(5)
+
+
+async def mcp_start(app):
+    if not MCP_ENABLED:
+        return
+    if not MCP_SCRIPT.is_file() or not shutil.which("node"):
+        logging.info("Map Studio MCP server off: %s", "no node" if MCP_SCRIPT.is_file() else "no server/mcp")
+        return
+    import aiohttp
+    app["mcp"]["http"] = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60))
+    app["mcp"]["task"] = asyncio.create_task(mcp_keep_running(app))
+    logging.info("Map Studio MCP server at /mcp")
+
+
+async def mcp_stop(app):
+    m = app["mcp"]
+    if m.get("task"):
+        m["task"].cancel()
+    if m.get("proc") and m["proc"].returncode is None:
+        m["proc"].terminate()
+    if m.get("http"):
+        await m["http"].close()
+
+
+async def mcp_proxy(request):
+    http = request.app["mcp"].get("http")
+    if not http:
+        raise web.HTTPNotFound()
+    ip, now = client_ip(request), time.monotonic()
+    hits = [t for t in mcp_hits.get(ip, []) if now - t < 60]
+    if len(hits) >= MCP_RATE:
+        return web.Response(status=429, text="too many requests, wait a minute")
+    hits.append(now)
+    mcp_hits[ip] = hits
+    if len(mcp_hits) > 10000:
+        mcp_hits.clear()
+    body = None
+    if request.method == "POST":
+        body = await request.content.read(MCP_MAX_BODY + 1)
+        if len(body) > MCP_MAX_BODY:
+            return web.Response(status=413, text="too big")
+    headers = {k: v for k, v in request.headers.items()
+               if k.lower() in ("content-type", "accept", "authorization", "mcp-session-id", "mcp-protocol-version")}
+    headers["X-Forwarded-Host"] = request.host
+    headers["X-Forwarded-Proto"] = "https" if request.secure or request.headers.get("X-Forwarded-Proto") == "https" else "http"
+    try:
+        async with http.request(request.method, "http://127.0.0.1:%d%s" % (MCP_PORT, request.path_qs), data=body, headers=headers) as r:
+            data = await r.read()
+            out = {k: v for k, v in r.headers.items()
+                   if k.lower() in ("content-type", "content-disposition", "cache-control", "www-authenticate", "allow", "mcp-session-id")}
+            return web.Response(status=r.status, body=data, headers=out)
+    except Exception:  # noqa: BLE001 - the MCP server is (re)starting
+        return web.Response(status=503, text="the map server is starting, try again in a few seconds")
+
+
 async def health(request):
     return web.json_response({"ok": True, "lobbies": len(relay.lobbies), "protocol": PROTOCOL, "public": PUBLIC,
                               "site": SITE})
@@ -1359,6 +1442,11 @@ def make_app():
     app.router.add_get("/healthz", health)
     app.router.add_get("/mapmaker", mapmaker)
     app.router.add_get("/mapstudio", mapstudio)
+    app.router.add_route("*", "/mcp", mcp_proxy)
+    app.router.add_route("*", "/mcp/{tail:.*}", mcp_proxy)
+    app["mcp"] = {}  # the MCP server's process and HTTP session, filled in at start-up
+    app.on_startup.append(mcp_start)
+    app.on_cleanup.append(mcp_stop)
     app.router.add_static("/static/", STATIC_DIR, show_index=False)
     app.router.add_get("/play", play_redirect)
     app.router.add_get("/play/{path:.*}", play)

@@ -181,3 +181,33 @@ console.log('check ok: examples clean, 4 mistakes found, fix repairs, command li
   assert.ok(!S.K.check(m, { mode: 'single' }).problems.some((p) => /float/.test(p.message)), 'and put back down');
   console.log('ground ok: decorations stand on the floor, floating ones are found and put down');
 }
+
+// ---- the MCP server over HTTP (what the relay runs at /mcp): no file paths, download links, the token ---------
+{
+  const { spawn } = require('child_process');
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const env = Object.assign({}, process.env, { MSMAP_MCP_TOKEN: 'sekrit' });
+  const srv = spawn('node', [path.join(__dirname, '..', 'bin', 'msmap-mcp.js'), '--http', String(port)], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const run = async () => {
+    await new Promise((res) => srv.stderr.once('data', res));
+    const call = async (body, token = 'sekrit') => {
+      const r = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'maps.test' }, token ? { Authorization: 'Bearer ' + token } : {}), body: JSON.stringify(body) });
+      return { status: r.status, json: r.status === 200 ? await r.json() : null };
+    };
+    assert.strictEqual((await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, null)).status, 401, 'the token is needed');
+    const list = (await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).json.result.tools;
+    assert.ok(list.every((t) => !/path/.test(Object.keys(t.inputSchema.properties).join(' '))), 'no file paths over HTTP');
+    const b = JSON.parse((await call({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'build_map', arguments: { script: ex('demo') } } })).json.result.content[0].text);
+    assert.ok(b.ok && /^https:\/\/maps\.test\/mcp\/files\/[\w-]+\/DEMO\.MAP$/.test(b.download), 'a download link: ' + b.download);
+    const bytes = new Uint8Array(await (await fetch(b.download.replace('https://maps.test', `http://127.0.0.1:${port}`))).arrayBuffer());
+    const m = S.MF.parseMap(bytes);
+    assert.ok(m.sectors.length > 5 && m.crcOk, 'the link gives the map');
+    const c = JSON.parse((await call({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'check_map', arguments: { map_base64: Buffer.from(bytes).toString('base64') } } })).json.result.content[0].text);
+    assert.ok(c.ok, 'check_map takes the map as base64');
+    const bad = (await call({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'build_map', arguments: { script_path: '/etc/passwd' } } })).json.result;
+    assert.ok(bad.isError, 'script_path is not read over HTTP');
+    assert.strictEqual((await call({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+  };
+  run().then(() => { srv.kill(); console.log('mcp http ok: token, no file paths, build with a download link, check from base64'); })
+    .catch((e) => { srv.kill(); console.error(e); process.exit(1); });
+}
